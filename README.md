@@ -120,7 +120,7 @@ vmbench status [DIR]
 |---|---|
 | `--with LIST` | add stages to the default ones, for example `--with web,pg` |
 | `--only LIST` | run only these stages (cannot be combined with `--with`) |
-| `--peer HOST` | peer machine for `net`; it must run `iperf3 -s -D` and `sockperf server -i 0.0.0.0 &` |
+| `--peer HOST` | peer machine for `net`, an address or a host name (sockperf gets its IPv4 address); it must run `iperf3 -s -D` and `sockperf server -i 0.0.0.0 &` |
 | `--hours N` | length of the burn-in (default 48) |
 | `--rounds N` | repeats of `cpu`, `mem` and `web` (default 3), see [Rounds](#rounds) |
 | `--disk-rounds N` | repeats of the `disk` stage (default 1; each extra round is about 20 minutes) |

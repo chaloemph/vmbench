@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs every test: the Python tests for report.py (tables, metric ids, languages) hw.py (hardware.json) and xlsx.py (the Excel review sheet), and the command line tests for
-# run-benchmark.sh, the vmbench entry script, the stage files, the pinned STREAM source, the get.sh installer, the release tarball build, the rounds options, --detach / status, the setup postgres profiles, setup tools, and vmbench notify.
+# run-benchmark.sh, the vmbench entry script, the stage files, the pinned STREAM source, the get.sh installer, the release tarball build, the rounds options, the net stage, --detach / status, the setup postgres profiles, setup tools, and vmbench notify.
 #   bash tests/run.sh
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -19,6 +19,9 @@ bash tests/test_stages.sh || status=1
 echo
 echo "== rounds"
 bash tests/test_rounds.sh || status=1
+echo
+echo "== net (stub iperf3, sockperf and getent)"
+bash tests/test_net.sh || status=1
 echo
 echo "== detach and status"
 bash tests/test_detach.sh || status=1
