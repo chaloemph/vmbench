@@ -290,8 +290,8 @@ do_install() {
   _need=""
   for t in bash python3 curl jq; do have "$t" || _need="$_need $t"; done
   [ -z "$_need" ] || err "note: vmbench also needs:$_need"
-  say "next: vmbench setup cpubench && vmbench list"
-  say "the benchmark tools are not installed by this script; vmbench list shows what is missing. On Ubuntu:"
+  say "next: vmbench setup tools && vmbench setup cpubench && vmbench list"
+  say "the benchmark tools are not installed by this script: vmbench setup tools installs them with sudo apt-get, or by hand:"
   say "  sudo apt-get install -y sysbench fio 7zip iperf3 sockperf stressapptest lmbench gcc numactl sysstat jq tmux"
 }
 

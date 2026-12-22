@@ -9,7 +9,7 @@
   @CMD@ --only burnin --hours 48
   NVME_DEVS="nvme1n1 nvme2n1" CONFIRM_WIPE=yes @CMD@ --only nvme     # bare metal: every NVMe at once, then each (ERASES them)
   @CMD@ --only sustain        # 30 min all-core load: clock, temperature, power (turbostat, ipmitool as root)
-  QUICK=1 @CMD@               # smoke run: tiny sizes and durations, to check the setup
+  @CMD@ --quick --only cpu,mem  # smoke run: tiny sizes and durations, to check the setup (same as QUICK=1)
 
 Options:
   --with LIST   add stages to the default ones (comma separated)
@@ -18,6 +18,7 @@ Options:
   --hours N     length of the burn-in (default: 48; QUICK=1 always runs 40 seconds)
   --rounds N    repeats of cpu, mem and web (default 3; QUICK=1: 1); every round is one row per value in results.tsv
   --disk-rounds N  repeats of the disk stage (default 1, each extra round is about 20 min, see docs/tests.md)
+  --quick       smoke run (= QUICK=1): one round, tiny sizes and durations; checks the setup, the numbers are not for comparing
   --detach      after the pre-flight passes, run inside a new tmux session and return at once
   --session NAME  name of that tmux session (default: vmbench-<label>)
   --list        show the stages, their duration and whether this machine is ready for them

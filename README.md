@@ -33,6 +33,8 @@ sudo apt-get install -y sysbench fio 7zip iperf3 sockperf stressapptest lmbench 
 sudo apt-get install -y stress-ng linux-tools-common linux-tools-$(uname -r) ipmitool nvme-cli smartmontools dmidecode ethtool pciutils   # bare metal: sustain, nvme, hardware.txt
 ```
 
+Or let vmbench work out the list: `vmbench setup tools` installs what the pre-flight of the stages you choose finds missing (`--with LIST` / `--only LIST` as for `run`), plus `sysstat`, `tmux` and, for `mem`, `numactl`. It is the only command that uses `sudo` (asked once; with no terminal to ask on, as under cron or CI, it stops instead of waiting), answers no dialogs, waits up to 5 minutes for the dpkg lock that unattended-upgrades holds on a fresh VM, and falls back to `p7zip-full` where `7zip` gives no `7z` (Ubuntu 22.04, Debian 12) or does not exist (Ubuntu 20.04). `--print` only shows the `apt-get` line. Debian and Ubuntu only; elsewhere it lists the tools to install by hand.
+
 `python3-openpyxl` is optional and only needed for `vmbench report xlsx` (`sudo apt-get install python3-openpyxl`; vmbench runs python with `-I`, so a `pip install --user` copy is not seen: use the apt package, or a venv whose `python` runs `xlsx.py`). The `mem` stage compiles STREAM from a pinned source file, see [STREAM source](#stream-source). Running the benchmark itself needs no `sudo`. The test files are created under `~/bench-data` (8 GB for `disk`, so keep at least 15 GB free).
 
 ## Install
@@ -41,7 +43,7 @@ sudo apt-get install -y stress-ng linux-tools-common linux-tools-$(uname -r) ipm
 curl -fsSL https://raw.githubusercontent.com/chaloemph/vmbench/main/get.sh | sh
 ```
 
-This downloads the newest release tarball and its `SHA256SUMS`, checks the sha256 (a mismatch stops it before anything is extracted), and installs into your home folder: `~/.local/share/vmbench/<version>`, a `current` link to it, and `~/.local/bin/vmbench`. It never uses `sudo` and refuses to run as root; it does not install packages (it prints the `apt-get` line for the benchmark tools, see [Requirements](#requirements)). If no release exists yet it says so and installs nothing. It does not fall back to the moving `main` branch.
+This downloads the newest release tarball and its `SHA256SUMS`, checks the sha256 (a mismatch stops it before anything is extracted), and installs into your home folder: `~/.local/share/vmbench/<version>`, a `current` link to it, and `~/.local/bin/vmbench`. It never uses `sudo` and refuses to run as root; it does not install packages (it prints the `apt-get` line for the benchmark tools; `vmbench setup tools` runs it for you, see [Requirements](#requirements)). If no release exists yet it says so and installs nothing. It does not fall back to the moving `main` branch.
 
 **Pin a version** (use the same one on every machine you compare):
 
@@ -85,6 +87,7 @@ sh get.sh --uninstall --version v0.1.0      # only that version
 ```bash
 git clone https://github.com/chaloemph/vmbench.git
 cd vmbench
+./vmbench setup tools           # installs the tools of cpu, mem and disk with apt-get (asks for sudo once)
 ./vmbench setup cpubench        # downloads cpubench from its GitHub release and verifies the sha256
 ./vmbench list                  # shows every stage and whether this machine is ready for it
 ./vmbench run                   # cpu, mem, disk
@@ -107,7 +110,7 @@ A full run of `cpu`, `mem` and `disk` took about 1.5 hours on 8 vCPU VMs with an
 ## Options
 
 ```text
-vmbench run [--with LIST | --only LIST] [--peer HOST] [--hours N] [--rounds N] [--disk-rounds N] [--detach [--session NAME]] [--list] [--metrics] [--help]
+vmbench run [--with LIST | --only LIST] [--peer HOST] [--hours N] [--rounds N] [--disk-rounds N] [--quick] [--detach [--session NAME]] [--list] [--metrics] [--help]
 vmbench status [DIR]
 ```
 
@@ -121,14 +124,15 @@ vmbench status [DIR]
 | `--hours N` | length of the burn-in (default 48) |
 | `--rounds N` | repeats of `cpu`, `mem` and `web` (default 3), see [Rounds](#rounds) |
 | `--disk-rounds N` | repeats of the `disk` stage (default 1; each extra round is about 20 minutes) |
+| `--quick` | smoke run, the same as `QUICK=1`: one round, tiny sizes and short durations. It checks that the setup works; the numbers are **not** for comparing |
 | `--detach` | after the pre-flight passes, run in a new tmux session and return at once. Pre-flight errors are still printed in the foreground (exit 2, nothing started). Refused when tmux is missing or the session already exists |
 | `--session NAME` | name of that tmux session (default `vmbench-<label>`) |
 | `--list` | show stages, typical duration (it follows the rounds) and readiness of this machine |
 | `--metrics` | print the table of metric IDs and exit |
 
-Before anything runs, every selected stage is checked (missing tools, missing cpubench, free space, database connection, peer reachability, raw-device safety). If something is missing, vmbench prints all of it and exits with code 2 without running anything.
+Before anything runs, every selected stage is checked (missing tools, missing cpubench, free space, database connection, peer reachability, raw-device safety). If something is missing, vmbench prints all of it and exits with code 2 without running anything. When a tool is missing it also prints the `vmbench setup tools` command for the same stages.
 
-Settings are environment variables: `LABEL` (name of the machine in the results), `OUT` (result folder, default `~/bench-results/<label>-<time>`), `ROUNDS` (repeats of cpu, mem and web, default 3), `MEM_ROUNDS`, `WEB_ROUNDS` (one of them), `DISK_ROUNDS` (default 1), `PG_ROUNDS` (default 1), `QUICK=1` (short smoke run, **not** for real numbers), `FIO_SIZE` (default `8G`), `DATA_DIR`, `DB_DIR`, `WAL_DIR`, `PGPORT`, `PGDATABASE`, `PG_SCALE`, `CB` (cpubench folder), `NVME_DEVS`, `SUSTAIN_MINUTES`, `SUSTAIN_50_MINUTES`, `TJMAX` (see [Bare metal](#bare-metal)), `XLSX=1` (also write `review.xlsx` at the end, see [Reports](#reports)), `XLSX_LAYOUT=FILE` (the `layout.tsv` for it; implies `XLSX=1`), `NOTIFY=1` (send a summary and the reports to Telegram at the end, see [Telegram](#telegram)), `WEB_SERVER_CPUS` / `WEB_LOAD_CPUS` (the CPU sets of the loopback web test, default the two halves of the vCPUs). `vmbench run --help` lists them all.
+Settings are environment variables: `LABEL` (name of the machine in the results), `OUT` (result folder, default `~/bench-results/<label>-<time>`), `ROUNDS` (repeats of cpu, mem and web, default 3), `MEM_ROUNDS`, `WEB_ROUNDS` (one of them), `DISK_ROUNDS` (default 1), `PG_ROUNDS` (default 1), `QUICK=1` (short smoke run, **not** for real numbers; the same as `--quick`), `FIO_SIZE` (default `8G`), `DATA_DIR`, `DB_DIR`, `WAL_DIR`, `PGPORT`, `PGDATABASE`, `PG_SCALE`, `CB` (cpubench folder), `NVME_DEVS`, `SUSTAIN_MINUTES`, `SUSTAIN_50_MINUTES`, `TJMAX` (see [Bare metal](#bare-metal)), `XLSX=1` (also write `review.xlsx` at the end, see [Reports](#reports)), `XLSX_LAYOUT=FILE` (the `layout.tsv` for it; implies `XLSX=1`), `NOTIFY=1` (send a summary and the reports to Telegram at the end, see [Telegram](#telegram)), `WEB_SERVER_CPUS` / `WEB_LOAD_CPUS` (the CPU sets of the loopback web test, default the two halves of the vCPUs). `vmbench run --help` lists them all.
 
 ### Rounds
 
@@ -279,9 +283,9 @@ The result folder contains `info.txt`, which lists the host name, IP addresses, 
 
 | File | Purpose |
 |---|---|
-| `vmbench` | entry script: `run`, `list`, `report` (`show`, `compare`, `xlsx`, `layout`), `setup`, `notify`, `version`, `help` |
+| `vmbench` | entry script: `run`, `list`, `report` (`show`, `compare`, `xlsx`, `layout`), `setup` (`cpubench`, `postgres`, `tools`), `notify`, `version`, `help` |
 | `run-benchmark.sh` | compatibility wrapper, the same as `vmbench run` |
-| `lib/` | shared helpers: `common.sh` (logging, `die`), `metrics.sh` (the metric table and `rec`), `preflight.sh`, `rawdev.sh` (raw-device safety, `NVME_DEVS`), `hw.sh` (`as_root`, the BMC power reading), `notify.sh` (`vmbench notify`, Telegram), `meta.sh` (`meta.json`), `stages.sh` (stage loader), `run.sh` (option parsing and the run), `run-usage.txt` (the `--help` text) |
+| `lib/` | shared helpers: `common.sh` (logging, `die`), `metrics.sh` (the metric table and `rec`), `preflight.sh`, `rawdev.sh` (raw-device safety, `NVME_DEVS`), `hw.sh` (`as_root`, the BMC power reading), `notify.sh` (`vmbench notify`, Telegram), `tools.sh` (`vmbench setup tools`), `meta.sh` (`meta.json`), `stages.sh` (stage loader), `run.sh` (option parsing and the run), `run-usage.txt` (the `--help` text) |
 | `stages/<stage>.sh` | one file per stage: `cpu`, `mem`, `disk`, `nvme`, `pg`, `net`, `web`, `sustain`, `burnin`, `info`. Adding a stage means adding one file, see [docs/tests.md](docs/tests.md) |
 | `lib/stream.sh` | the pinned STREAM source: URL, sha256, download and check |
 | `report.py` | tables and comparisons, English and Thai message catalogs (standard library only) |
@@ -304,7 +308,7 @@ The result folder contains `info.txt`, which lists the host name, IP addresses, 
 bash tests/run.sh
 ```
 
-runs the Python tests for `report.py` (including that the English and Thai message catalogs have the same keys and placeholders, and that no Thai appears in English output) and the metric IDs (the table in `lib/metrics.sh`, `docs/tests.md` and the old-format mapping must agree), the command line tests for `vmbench` and `run-benchmark.sh`, a test that every file in `stages/` defines the required functions, tests of the STREAM pin with a synthetic `stream.c`, the `get.sh` installer against a fake release on `127.0.0.1` (checksum mismatch, unsafe tar paths, dry run, uninstall, a truncated script), the release tarball build (reproducible bytes, contents, install with `get.sh`), and the bare-metal stages with stub tools (`fio`, `stress-ng`, `turbostat`, `ipmitool`, `nvme`, `sudo`). They need no benchmark tools, no network and no `sudo`. The test data under `tests/fixtures/` is synthetic (made-up numbers), never a real measurement.
+runs the Python tests for `report.py` (including that the English and Thai message catalogs have the same keys and placeholders, and that no Thai appears in English output) and the metric IDs (the table in `lib/metrics.sh`, `docs/tests.md` and the old-format mapping must agree), the command line tests for `vmbench` and `run-benchmark.sh`, a test that every file in `stages/` defines the required functions, tests of the STREAM pin with a synthetic `stream.c`, the `get.sh` installer against a fake release on `127.0.0.1` (checksum mismatch, unsafe tar paths, dry run, uninstall, a truncated script), the release tarball build (reproducible bytes, contents, install with `get.sh`), the bare-metal stages with stub tools (`fio`, `stress-ng`, `turbostat`, `ipmitool`, `nvme`, `sudo`), and `vmbench setup tools` with stub `sudo` and `apt-get`. They need no benchmark tools, no network and no `sudo`. The test data under `tests/fixtures/` is synthetic (made-up numbers), never a real measurement.
 
 CI (GitHub Actions) runs the same tests on x86_64 and aarch64, plus `bash -n` and ShellCheck (`-x`, warnings and errors) on every shell file including `lib/` and `stages/`, `shellcheck -s sh` and `dash -n` on `get.sh`, a job that builds the release tarball and installs it with `get.sh` locally (nothing is published), and a gitleaks secret scan of the whole history. `main` is protected: change it through a pull request.
 

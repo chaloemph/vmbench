@@ -101,6 +101,10 @@ r=$(MEM_ROUNDS=7 decide --rounds 2);            [ "$r" = "2 2 2 1" ] && check "-
 r=$(DISK_ROUNDS=3 decide);                      [ "$r" = "3 3 3 3" ] && check "DISK_ROUNDS=3 sets the disk rounds" 0 || check "DISK_ROUNDS=3 sets the disk rounds" 1 "got: $r"
 r=$(QUICK=1 decide);                            [ "$r" = "1 1 1 1" ] && check "QUICK=1 is one round everywhere" 0 || check "QUICK=1 is one round everywhere" 1 "got: $r"
 r=$(QUICK=1 decide --rounds 2 --disk-rounds 2); [ "$r" = "2 2 2 2" ] && check "QUICK=1 with --rounds still repeats (smoke test of the rounds)" 0 || check "QUICK=1 with --rounds still repeats (smoke test of the rounds)" 1 "got: $r"
+r=$(decide --quick);                            [ "$r" = "1 1 1 1" ] && check "--quick is QUICK=1: one round everywhere" 0 || check "--quick is QUICK=1: one round everywhere" 1 "got: $r"
+r=$(decide --rounds 2 --quick);                 [ "$r" = "2 2 2 1" ] && check "--quick after --rounds keeps the rounds" 0 || check "--quick after --rounds keeps the rounds" 1 "got: $r"
+r=$(QUICK=0 decide --quick);                    [ "$r" = "1 1 1 1" ] && check "--quick wins over QUICK=0" 0 || check "--quick wins over QUICK=0" 1 "got: $r"
+r=$(decide --session --quick);                  [ "$r" = "3 3 3 1" ] && check "--quick as the value of --session is not the flag" 0 || check "--quick as the value of --session is not the flag" 1 "got: $r"
 r=$(QUICK=1 MEM_ROUNDS=2 decide);               [ "$r" = "3 2 3 1" ] && check "QUICK=1 with MEM_ROUNDS set keeps the explicit value (other stages keep their defaults)" 0 || check "QUICK=1 with MEM_ROUNDS set keeps the explicit value" 1 "got: $r"
 
 # --- the stages, with stub tools. rec is the real one: results.tsv gets its round column
