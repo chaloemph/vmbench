@@ -174,11 +174,22 @@ SUDO_NOPASS=1 APT_FAIL_PKG=7zip t -- setup tools --only cpu
   && check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 0 \
   || check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
-SUDO_NOPASS=1 APT_FAIL_PKG=fio t -- setup tools --only disk
+printf 'ID=ubuntu\n' > "$TMP/os-ubuntu"; printf 'ID=debian\n' > "$TMP/os-debian"
+TOOLS_OS_RELEASE=$TMP/os-ubuntu SUDO_NOPASS=1 APT_FAIL_PKG=fio t -- setup tools --only disk
 [ "$RC" = 1 ] && [[ $OUT == *"could not install: fio."* ]] && [[ $OUT == *"add-apt-repository universe"* ]] \
   && [[ $OUT == *"still missing after the install: fio"* ]] && [ -x "$INST/jq" ] && [ -x "$INST/tmux" ] \
-  && check "one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 0 \
-  || check "one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+  && [[ $OUT == *"without them disk cannot run here"* ]] && [[ $OUT != *"the other stages can"* ]] \
+  && check "Ubuntu, one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 0 \
+  || check "Ubuntu, one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+TOOLS_OS_RELEASE=$TMP/os-debian SUDO_NOPASS=1 APT_FAIL_PKG=lmbench t -- setup tools
+[ "$RC" = 1 ] && [[ $OUT == *"could not install: lmbench (apt-get has no such package on this release)"* ]] && [[ $OUT != *"universe"* ]] \
+  && [ -x "$TMP/no-cpubench/cpubench" ] && [[ $OUT == *"without them mem cannot run here; the other stages can: vmbench run --only cpu,disk"* ]] \
+  && [[ $OUT != *"[ok] installed"* ]] \
+  && check "Debian without lmbench: no universe hint, cpubench is still downloaded, the stages that can run are named" 0 \
+  || check "Debian without lmbench: no universe hint, cpubench is still downloaded, the stages that can run are named" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+SUDO_NOPASS=1 APT_FAIL_PKG=curl t -- setup tools --only cpu
+[ "$RC" = 1 ] && [[ $OUT == *"cpubench was not downloaded: it needs curl and sha256sum"* ]] && ! logged "curl -f" \
+  && check "curl cannot be installed: cpubench is not tried, exit 1" 0 || check "curl cannot be installed: cpubench is not tried, exit 1" 1 "rc=$RC" "$OUT"
 
 SUDO_NOPASS=1 APT_NOOP_PKG=fio t -- setup tools --only disk
 [ "$RC" = 1 ] && [[ $OUT == *"still missing after the install: fio"* ]] \

@@ -31,8 +31,9 @@ Options:
 It installs what the pre-flight of those stages finds missing, plus python3 and python3-openpyxl (the reports and
 review.xlsx), sysstat (mpstat: CPU steal), tmux (--detach), curl and sha256sum for cpu and web (cpubench), numactl for mem,
 and curl and jq when NOTIFY=1. With cpu or web selected it then downloads cpubench like `vmbench setup cpubench`
-(no sudo; into ~/cpubench-<release>, or into CB when that is set; VERSION=<tag> pins a release). A package that cannot be installed does not stop the others: they are tried one by one
-and the ones that failed are named. Debian and Ubuntu only (apt-get); elsewhere it lists the tools to install by hand.
+(no sudo; into ~/cpubench-<release>, or into CB when that is set; VERSION=<tag> pins a release). A package that
+cannot be installed does not stop the others or cpubench: they are tried one by one, and it names the ones that
+failed and the stages that can still run. Debian and Ubuntu only (apt-get); elsewhere it lists the tools to install by hand.
 Without password-free sudo it asks for the password on the terminal; with no terminal (cron, CI) it stops instead
 of waiting. Exit codes: 0 done or nothing missing, 1 the install failed or cannot run here, 2 usage.
 USAGE
@@ -151,7 +152,7 @@ tools_cpubench() {
 }
 
 cmd_setup_tools() {
-  local opt val add="" only="" have_only="" print=0 selected t p
+  local opt val add="" only="" have_only="" print=0 selected t p cb_rc=0
   TOOLS_CPUBENCH=1
   local tools=() pkgs=() left=() done_pkgs=() failed=()
   while [ $# -gt 0 ]; do
@@ -229,15 +230,48 @@ cmd_setup_tools() {
     if tools_apt p7zip-full; then done_pkgs+=(p7zip-full); fi
   fi
   if [ "${#failed[@]}" -gt 0 ]; then
-    echo "could not install: ${failed[*]}. On Ubuntu sysbench, fio, lmbench, 7zip, iperf3 and sockperf are in" \
-         "'universe' (sudo add-apt-repository universe); elsewhere leave the stages that need them out" >&2
+    if [ "$(tools_os_id)" = ubuntu ]; then
+      echo "could not install: ${failed[*]}. On Ubuntu sysbench, fio, lmbench, 7zip, iperf3 and sockperf are in" \
+           "'universe': sudo add-apt-repository universe, then run this again" >&2
+    else
+      echo "could not install: ${failed[*]} (apt-get has no such package on this release)" >&2
+    fi
   fi
   mapfile -t left < <(tools_missing "$@")
+  [ "${#left[@]}" -gt 0 ] || echo "[ok] installed: ${done_pkgs[*]}"
+  # cpubench does not wait for the other stages: a missing lmbench (Debian) must not leave cpu unready as well
+  if tools_cpubench_wanted "$@"; then
+    if need curl && need sha256sum; then tools_cpubench || cb_rc=1
+    else echo "cpubench was not downloaded: it needs curl and sha256sum" >&2; cb_rc=1; fi
+  fi
   if [ "${#left[@]}" -gt 0 ]; then
     echo "still missing after the install: ${left[*]}" >&2
+    tools_ready_hint "$@"
     return 1
   fi
-  echo "[ok] installed: ${done_pkgs[*]}"
-  if tools_cpubench_wanted "$@"; then tools_cpubench || return 1; fi
+  [ "$cb_rc" = 0 ] || return 1
   tools_next "$@"
+}
+
+# tools_os_id: ID from /etc/os-release (ubuntu, debian, ...); TOOLS_OS_RELEASE names another file (tests)
+# shellcheck source=/dev/null
+tools_os_id() { ( . "${TOOLS_OS_RELEASE:-/etc/os-release}" 2>/dev/null; echo "${ID:-}" ); }
+
+# tools_ready_hint STAGE...: after an install that left tools missing, which stages still cannot run, and how to run
+# the others
+tools_ready_hint() {
+  local s p bad=() good=()
+  for s; do
+    check_stage "$s"
+    for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
+      case $p in *" is not installed"*) bad+=("$s"); continue 2 ;; esac
+    done
+    good+=("$s")
+  done
+  [ "${#bad[@]}" -gt 0 ] || return 0
+  if [ "${#good[@]}" -gt 0 ]; then
+    echo "without them ${bad[*]} cannot run here; the other stages can: vmbench run --only $(IFS=,; printf '%s' "${good[*]}")" >&2
+  else
+    echo "without them ${bad[*]} cannot run here" >&2
+  fi
 }
