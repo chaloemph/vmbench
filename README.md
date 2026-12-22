@@ -33,7 +33,7 @@ sudo apt-get install -y sysbench fio 7zip iperf3 sockperf stressapptest lmbench 
 sudo apt-get install -y stress-ng linux-tools-common linux-tools-$(uname -r) ipmitool nvme-cli smartmontools dmidecode ethtool pciutils   # bare metal: sustain, nvme, hardware.txt
 ```
 
-Or let vmbench work out the list: `vmbench setup tools` installs what the pre-flight of the stages you choose finds missing (`--with LIST` / `--only LIST` as for `run`), plus `python3` and `python3-openpyxl` (the reports and `review.xlsx`), `sysstat`, `tmux`, `curl` for `cpu` and `web` (`setup cpubench`), `numactl` for `mem`, and `curl` and `jq` with `NOTIFY=1`. It is the only command that uses `sudo` (asked once; with no terminal to ask on, as under cron or CI, it stops instead of waiting), answers no dialogs, waits up to 5 minutes for the dpkg lock that unattended-upgrades holds on a fresh VM, and falls back to `p7zip-full` where `7zip` gives no `7z` (Ubuntu 22.04, Debian 12) or does not exist (Ubuntu 20.04). When one package cannot be installed (for example `universe` is not enabled) it tries them one at a time and names the ones that failed, and at the end it prints the setup steps still needed (`setup cpubench`, `setup postgres`). `--print` only shows the `apt-get` line. Debian and Ubuntu only; elsewhere it lists the tools to install by hand.
+Or let vmbench work out the list: `vmbench setup tools` installs what the pre-flight of the stages you choose finds missing (`--with LIST` / `--only LIST` as for `run`), plus `python3` and `python3-openpyxl` (the reports and `review.xlsx`), `sysstat`, `tmux`, `curl` and `sha256sum` for `cpu` and `web` (cpubench), `numactl` for `mem`, and `curl` and `jq` with `NOTIFY=1`. It is the only command that uses `sudo` (asked once; with no terminal to ask on, as under cron or CI, it stops instead of waiting), answers no dialogs, waits up to 5 minutes for the dpkg lock that unattended-upgrades holds on a fresh VM, and falls back to `p7zip-full` where `7zip` gives no `7z` (Ubuntu 22.04, Debian 12) or does not exist (Ubuntu 20.04). When one package cannot be installed (for example `universe` is not enabled) it tries them one at a time and names the ones that failed, Then, when `cpu` or `web` is selected and cpubench is missing, it downloads cpubench as `vmbench setup cpubench` does (as you, not through sudo; `VERSION=<tag>` pins a release, `CB=DIR` installs into DIR, `--no-cpubench` skips it), and at the end it prints the setup steps still needed (`setup postgres`). `--print` only shows the `apt-get` line. Debian and Ubuntu only; elsewhere it lists the tools to install by hand.
 
 `python3-openpyxl` is optional and only needed for `vmbench report xlsx` (`sudo apt-get install python3-openpyxl`, or `vmbench setup tools`; vmbench runs python with `-I`, so a `pip install --user` copy is not seen: use the apt package, or a venv whose `python` runs `xlsx.py`). The `mem` stage compiles STREAM from a pinned source file, see [STREAM source](#stream-source). Running the benchmark itself needs no `sudo`. The test files are created under `~/bench-data` (8 GB for `disk`, so keep at least 15 GB free).
 
@@ -87,8 +87,8 @@ sh get.sh --uninstall --version v0.1.0      # only that version
 ```bash
 git clone https://github.com/chaloemph/vmbench.git
 cd vmbench
-./vmbench setup tools           # installs the tools of cpu, mem and disk with apt-get (asks for sudo once)
-./vmbench setup cpubench        # downloads cpubench from its GitHub release and verifies the sha256
+./vmbench setup tools           # installs the tools of cpu, mem and disk with apt-get (asks for sudo once), then cpubench
+                                # (vmbench setup cpubench alone: download cpubench again, or another VERSION=<tag>)
 ./vmbench list                  # shows every stage and whether this machine is ready for it
 ./vmbench run                   # cpu, mem, disk
 ```

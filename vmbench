@@ -12,7 +12,7 @@
 #   vmbench report layout                   print a starting layout.tsv for --layout (every metric ID)
 #                                           (all four: --lang th or VMBENCH_LANG=th for Thai text, English by default)
 #   vmbench setup cpubench|postgres         download cpubench / create the PostgreSQL cluster for the pg stage
-#   vmbench setup tools [--with|--only LIST] [--print]
+#   vmbench setup tools [--with|--only LIST] [--print] [--no-cpubench]
 #                                           install the tools of those stages with apt-get (asks for sudo once)
 #   vmbench notify [--text T | --summary DIR] [FILE..]   send a message and files to Telegram (curl, jq;
 #                                           TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID or ~/.config/vmbench/notify.env)

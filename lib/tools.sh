@@ -2,13 +2,14 @@
 # lib/tools.sh - `vmbench setup tools`: install the tools that the selected stages need, with apt. Sourced, never
 # executed; needs lib/common.sh, lib/stages.sh (load_stages done), lib/preflight.sh and lib/run.sh (stage_list).
 #
-#   cmd_setup_tools [--with LIST | --only LIST] [--print]
+#   cmd_setup_tools [--with LIST | --only LIST] [--print] [--no-cpubench]
 #   exit codes: 0 done (also: nothing was missing, or --print), 1 the install failed or cannot run here, 2 usage
 #
 # The tools come from the pre-flight checks of the stages: every "<tool> is not installed" that stage_<name>_check
 # adds to PROBLEMS. A stage that needs a new tool therefore needs nothing here, unless the apt package has another
 # name (tool_package). What the run and the reports use outside the stage checks is added by tools_extra.
-# This is the only part of vmbench that uses sudo, and only when the user runs it.
+# This is the only part of vmbench that uses sudo, and only when the user runs it. With cpu or web selected it then
+# downloads cpubench as well (setup/cpubench.sh, as the user, never through sudo), unless --no-cpubench.
 
 setup_tools_usage() {
   cat <<'USAGE'
@@ -18,16 +19,19 @@ vmbench setup tools - install the tools of the stages you run (apt-get, asks for
   vmbench setup tools --with web,pg   # the default stages plus web and pg
   vmbench setup tools --only disk     # only these stages
   vmbench setup tools --print         # print the apt-get line, install nothing
+  vmbench setup tools --no-cpubench   # the packages only, no cpubench download
 
 Options:
-  --with LIST   add stages to the default ones (comma separated)
-  --only LIST   only these stages (cannot be combined with --with)
-  --print       show what is missing and the apt-get command, change nothing (no sudo)
-  -h, --help    show this text
+  --with LIST     add stages to the default ones (comma separated)
+  --only LIST     only these stages (cannot be combined with --with)
+  --print         show what is missing and the apt-get command, change nothing (no sudo)
+  --no-cpubench   do not download cpubench (otherwise done for cpu and web when it is missing)
+  -h, --help      show this text
 
 It installs what the pre-flight of those stages finds missing, plus python3 and python3-openpyxl (the reports and
-review.xlsx), sysstat (mpstat: CPU steal), tmux (--detach), curl for cpu and web (setup cpubench), numactl for mem,
-and curl and jq when NOTIFY=1. A package that cannot be installed does not stop the others: they are tried one by one
+review.xlsx), sysstat (mpstat: CPU steal), tmux (--detach), curl and sha256sum for cpu and web (cpubench), numactl for mem,
+and curl and jq when NOTIFY=1. With cpu or web selected it then downloads cpubench like `vmbench setup cpubench`
+(no sudo; into ~/cpubench-<release>, or into CB when that is set; VERSION=<tag> pins a release). A package that cannot be installed does not stop the others: they are tried one by one
 and the ones that failed are named. Debian and Ubuntu only (apt-get); elsewhere it lists the tools to install by hand.
 Without password-free sudo it asks for the password on the terminal; with no terminal (cron, CI) it stops instead
 of waiting. Exit codes: 0 done or nothing missing, 1 the install failed or cannot run here, 2 usage.
@@ -61,7 +65,7 @@ tools_extra() {
   echo openpyxl   # vmbench report xlsx, XLSX=1
   echo mpstat     # CPU steal during the run
   echo tmux       # --detach
-  case " $* " in *" cpu "*|*" web "*) echo curl ;; esac   # vmbench setup cpubench downloads with curl
+  case " $* " in *" cpu "*|*" web "*) echo curl; echo sha256sum ;; esac   # cpubench: downloaded, then verified
   case " $* " in *" mem "*) echo numactl ;; esac          # the cross-NUMA STREAM run
   if [ "${NOTIFY:-0}" = 1 ]; then echo curl; echo jq; fi  # vmbench notify at the end of the run
   return 0
@@ -123,8 +127,32 @@ tools_next() {
   echo "check: vmbench list   (every stage and whether this machine is ready for it)"
 }
 
+# tools_cpubench_wanted STAGE...: cpu or web is selected, $CB/cpubench is missing and --no-cpubench was not given
+tools_cpubench_wanted() {
+  [ "$TOOLS_CPUBENCH" = 1 ] && [ ! -x "$CB/cpubench" ] || return 1
+  case " $* " in *" cpu "*|*" web "*) return 0 ;; esac
+  return 1
+}
+
+# tools_cpubench_where: the folder setup/cpubench.sh installs into (the default CB is the ~/cpubench-current link
+# that it points at the new release; another CB is used as the install folder, so the stages find it there)
+tools_cpubench_where() {
+  if [ "$CB" = "$HOME/cpubench-current" ]; then echo "$HOME/cpubench-<release> (and the link $CB)"; else echo "$CB"; fi
+}
+
+# tools_cpubench: download cpubench as this user (never through sudo: the files must belong to the one who runs it)
+tools_cpubench() {
+  echo "installing cpubench into $(tools_cpubench_where) (no sudo; VERSION=<tag> pins a release)"
+  if [ "$CB" = "$HOME/cpubench-current" ]; then bash "$VMBENCH_HOME/setup/cpubench.sh"
+  else DIR=$CB bash "$VMBENCH_HOME/setup/cpubench.sh"; fi
+  [ -x "$CB/cpubench" ] && return 0
+  echo "cpubench could not be installed (see above; GitHub must be reachable); try again with: vmbench setup cpubench" >&2
+  return 1
+}
+
 cmd_setup_tools() {
   local opt val add="" only="" have_only="" print=0 selected t p
+  TOOLS_CPUBENCH=1
   local tools=() pkgs=() left=() done_pkgs=() failed=()
   while [ $# -gt 0 ]; do
     opt=$1; val=""
@@ -136,6 +164,7 @@ cmd_setup_tools() {
         if [ "$opt" = --with ]; then add="$add $(stage_list "$val")" || exit 2
         else only="$only $(stage_list "$val")" || exit 2; have_only=1; fi ;;
       --print) print=1 ;;
+      --no-cpubench) TOOLS_CPUBENCH=0 ;;
       -h|--help) setup_tools_usage; exit 0 ;;
       *) die "unknown option '$1' for setup tools (see: vmbench setup tools --help)" ;;
     esac
@@ -158,6 +187,10 @@ cmd_setup_tools() {
   mapfile -t tools < <(tools_missing "$@")
   if [ "${#tools[@]}" -eq 0 ]; then
     echo "[ok] every tool of the stages $* is installed"
+    if tools_cpubench_wanted "$@"; then
+      if [ "$print" = 1 ]; then echo "then: vmbench setup cpubench, into $(tools_cpubench_where)"; return 0; fi
+      tools_cpubench || return 1
+    fi
     [ "$print" = 1 ] || tools_next "$@"
     return 0
   fi
@@ -173,6 +206,7 @@ cmd_setup_tools() {
   fi
   if [ "$print" = 1 ]; then
     echo "sudo apt-get install -y ${pkgs[*]}"
+    tools_cpubench_wanted "$@" && echo "then: vmbench setup cpubench, into $(tools_cpubench_where)"
     return 0
   fi
 
@@ -204,5 +238,6 @@ cmd_setup_tools() {
     return 1
   fi
   echo "[ok] installed: ${done_pkgs[*]}"
+  if tools_cpubench_wanted "$@"; then tools_cpubench || return 1; fi
   tools_next "$@"
 }

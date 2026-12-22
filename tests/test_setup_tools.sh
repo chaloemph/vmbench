@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for `vmbench setup tools` (lib/tools.sh) and the hint of `vmbench run` when tools are missing. PATH holds only
-# basic utilities plus stub sudo, apt-get, dpkg and id, so every benchmark tool is "missing" and the stub apt-get
+# basic utilities plus stub sudo, apt-get, dpkg, id and curl (a fake GitHub for cpubench), so every benchmark tool is "missing" and the stub apt-get
 # "installs" a package by creating its commands. Needs no network, no sudo, no apt. Usage: bash tests/test_setup_tools.sh
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -19,7 +19,7 @@ check() { # name, ok (0 = pass), details...
 # --- the basic utilities, nothing else (no benchmark tool, no sudo, no apt-get)
 MIN=$TMP/minbin; mkdir -p "$MIN"
 for t in bash env sed awk grep sort cat dirname basename readlink mktemp date tr head tail cut wc uname ls df \
-         timeout nproc hostname id rm mkdir chmod touch sleep setsid; do
+         timeout nproc hostname id rm mkdir chmod touch sleep setsid ln mv cp; do
   p=$(type -P "$t") && ln -s "$p" "$MIN/$t"
 done
 
@@ -46,6 +46,7 @@ for p; do
   case $p in
     7zip) if [ "${APT_7ZZ_ONLY:-0}" = 1 ]; then c=7zz; else c=7z; fi ;;
     p7zip-full) c=7z ;;
+    curl) cp "$CURLSTUB" "$INST/curl"; continue ;;
     sysstat) c=mpstat ;;
     postgresql-contrib) c=pgbench ;;
     coreutils) c=sha256sum ;;
@@ -63,11 +64,27 @@ cat > "$FAKE/dpkg" <<'EOF'
 [ "$*" = "-L lmbench" ] && [ -e "$INST/.lmbench" ] && echo /usr/lib/lmbench/bin/x86_64-linux-gnu/lat_mem_rd
 EOF
 chmod +x "$FAKE"/*
+# curl as the apt package "installs" it: GitHub answers v9.9.9, a SHA256SUMS and a binary that prints its version
+# (the stub sha256sum accepts any file). CURL_FAIL=1: no network
+CURLSTUB=$TMP/curlstub
+cat > "$CURLSTUB" <<'EOF'
+#!/bin/sh
+echo "curl $*" >> "$LOG"
+[ "${CURL_FAIL:-0}" = 1 ] && { echo "curl: (6) Could not resolve host: github.com" >&2; exit 6; }
+out="" url=""
+while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; -w) shift ;; -*) ;; *) url=$1 ;; esac; shift; done
+case $url in
+  */releases/latest) echo "https://github.com/chaloemph/cpubench/releases/tag/v9.9.9" ;;
+  */SHA256SUMS) printf 'abc  cpubench-linux-amd64\nabc  cpubench-linux-arm64\n' > "$out" ;;
+  *) printf '#!/bin/sh\necho cpubench v9.9.9\n' > "$out" ;;
+esac
+EOF
+chmod +x "$CURLSTUB"
 NOAPT=$TMP/noapt; mkdir -p "$NOAPT"; ln -s "$FAKE/sudo" "$NOAPT/sudo"; ln -s "$FAKE/dpkg" "$NOAPT/dpkg"
 NOSUDO=$TMP/nosudo; mkdir -p "$NOSUDO"; ln -s "$FAKE/apt-get" "$NOSUDO/apt-get"; ln -s "$FAKE/dpkg" "$NOSUDO/dpkg"
 ROOTID=$TMP/rootid; mkdir -p "$ROOTID"; printf '#!/bin/sh\necho 0\n' > "$ROOTID/id"; chmod +x "$ROOTID/id"
 
-export HOME=$TMP/home DATA_DIR=$TMP/data CB=$TMP/no-cpubench LOG=$TMP/log INST=$TMP/inst
+export HOME=$TMP/home DATA_DIR=$TMP/data CB=$TMP/no-cpubench LOG=$TMP/log INST=$TMP/inst CURLSTUB
 unset STAGES QUICK RAW_DEV PEER STREAM_C STREAM_SKIP_CHECK
 mkdir -p "$HOME"
 BASH_BIN=$(command -v bash)
@@ -77,7 +94,7 @@ t() {
   local stubs=$FAKE
   if [ "$1" != -- ]; then stubs=$1; shift; fi
   shift
-  [ "${KEEP_INST:-0}" = 1 ] || { rm -rf "$INST"; mkdir -p "$INST"; }; : > "$LOG"
+  [ "${KEEP_INST:-0}" = 1 ] || { rm -rf "$INST"; mkdir -p "$INST"; }; : > "$LOG"; rm -rf "$TMP/no-cpubench"
   OUT=$(PATH="$INST:$stubs:$MIN" timeout 60 "$BASH_BIN" "$VM" "$@" 2>&1); RC=$?
 }
 logged() { grep -qF -- "$1" "$LOG"; }
@@ -127,15 +144,33 @@ SUDO_NOPASS=1 t -- setup tools
   && logged "apt-get -o DPkg::Lock::Timeout=300 install -y $DEFAULT_PKGS" \
   && check "install: password-free sudo, no dialogs, waits for the dpkg lock, then every tool is there" 0 \
   || check "install: password-free sudo, no dialogs, waits for the dpkg lock, then every tool is there" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+[ "$RC" = 0 ] && [[ $OUT == *"installing cpubench into $TMP/no-cpubench"* ]] && [ -x "$TMP/no-cpubench/cpubench" ] \
+  && logged "curl -fsSL" && ! grep -q '^sudo curl' "$LOG" && [[ $OUT != *"next: vmbench setup cpubench"* ]] \
+  && check "install: then cpubench into CB, as the user (curl not through sudo), and no setup cpubench step left" 0 \
+  || check "install: then cpubench into CB, as the user (curl not through sudo), and no setup cpubench step left" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+SUDO_NOPASS=1 t -- setup tools --no-cpubench
+[ "$RC" = 0 ] && [ ! -e "$TMP/no-cpubench" ] && ! logged "curl -f" && [[ $OUT == *"next: vmbench setup cpubench"* ]] \
+  && check "--no-cpubench: the packages only, setup cpubench stays the next step" 0 \
+  || check "--no-cpubench: the packages only, setup cpubench stays the next step" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+rm -rf "$HOME"/cpubench-*; CB=$HOME/cpubench-current SUDO_NOPASS=1 t -- setup tools --only cpu
+[ "$RC" = 0 ] && [ -x "$HOME/cpubench-v9.9.9/cpubench" ] && [ -L "$HOME/cpubench-current" ] && [ -x "$HOME/cpubench-current/cpubench" ] \
+  && check "the default CB: cpubench into ~/cpubench-<release> and the ~/cpubench-current link, as setup cpubench does" 0 \
+  || check "the default CB: cpubench into ~/cpubench-<release> and the ~/cpubench-current link, as setup cpubench does" 1 "rc=$RC" "$OUT" "$(ls -la "$HOME")"
+rm -rf "$HOME"/cpubench-*
+SUDO_NOPASS=1 t -- setup tools --only disk
+[ "$RC" = 0 ] && ! logged "curl -f" && [[ $OUT != *"cpubench"* ]] && check "--only disk: no cpubench" 0 || check "--only disk: no cpubench" 1 "rc=$RC" "$OUT"
+SUDO_NOPASS=1 t -- setup tools --only web
+[ "$RC" = 0 ] && [ -x "$TMP/no-cpubench/cpubench" ] && [ -x "$TMP/no-cpubench/web-loopback.sh" ] \
+  && check "--only web: cpubench and web-loopback.sh too" 0 || check "--only web: cpubench and web-loopback.sh too" 1 "rc=$RC" "$OUT"
 
 SUDO_NOPASS=1 APT_7ZZ_ONLY=1 t -- setup tools --only cpu
-[ "$RC" = 0 ] && logged "install -y p7zip-full" && [ "$(grep -c '^apt-get .* update' "$LOG")" = 1 ] && [[ $OUT == *"[ok] installed: sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl p7zip-full"* ]] \
+[ "$RC" = 0 ] && logged "install -y p7zip-full" && [ "$(grep -c '^apt-get .* update' "$LOG")" = 1 ] && [[ $OUT == *"[ok] installed: sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl coreutils p7zip-full"* ]] \
   && check "7zip with only 7zz (Ubuntu 22.04, Debian 12): p7zip-full is added, apt-get update runs once" 0 \
   || check "7zip with only 7zz (Ubuntu 22.04, Debian 12): p7zip-full is added, apt-get update runs once" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 SUDO_NOPASS=1 APT_FAIL_PKG=7zip t -- setup tools --only cpu
 [ "$RC" = 0 ] && [[ $OUT == *"trying one package at a time"* ]] && logged "install -y 7zip" && logged "install -y p7zip-full" \
-  && [[ $OUT == *"[ok] installed: sysbench p7zip-full openssl jq python3 python3-openpyxl sysstat tmux curl"* ]] \
+  && [[ $OUT == *"[ok] installed: sysbench p7zip-full openssl jq python3 python3-openpyxl sysstat tmux curl coreutils"* ]] \
   && check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 0 \
   || check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
@@ -151,13 +186,14 @@ SUDO_NOPASS=1 APT_NOOP_PKG=fio t -- setup tools --only disk
 
 # --- the extras that are not in the stage checks
 t -- setup tools --only cpu --print
-[[ $OUT == *"sudo apt-get install -y sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl"* ]] \
-  && check "cpu adds curl (setup cpubench downloads with it)" 0 || check "cpu adds curl (setup cpubench downloads with it)" 1 "$OUT"
+[[ $OUT == *"sudo apt-get install -y sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl coreutils"* ]] \
+  && check "cpu adds curl and coreutils (cpubench is downloaded, then its sha256 checked)" 0 || check "cpu adds curl and coreutils (cpubench is downloaded, then its sha256 checked)" 1 "$OUT"
 NOTIFY=1 t -- setup tools --only sustain --print
 [[ $OUT == *"sudo apt-get install -y stress-ng python3 python3-openpyxl sysstat tmux curl jq"* ]] \
   && check "NOTIFY=1 adds curl and jq" 0 || check "NOTIFY=1 adds curl and jq" 1 "$OUT"
 # have INST [MARKERS]: these commands are installed (the stub python3 has no openpyxl unless .openpyxl is there)
 have() { rm -rf "$INST"; mkdir -p "$INST"; for c in $1; do printf '#!/bin/sh\nexit 0\n' > "$INST/$c"; chmod +x "$INST/$c"; done
+         [ ! -e "$INST/curl" ] || cp "$CURLSTUB" "$INST/curl"
          printf '#!/bin/sh\ncase "$*" in *"import openpyxl"*) [ -e "$INST/.openpyxl" ]; exit ;; esac\nexit 0\n' > "$INST/python3"
          chmod +x "$INST/python3"; for m in ${2:-}; do touch "$INST/$m"; done; }
 have "fio jq mpstat tmux"; KEEP_INST=1 t -- setup tools --only disk --print
@@ -166,14 +202,33 @@ have "fio jq mpstat tmux"; KEEP_INST=1 t -- setup tools --only disk --print
   || check "python3 without openpyxl: only python3-openpyxl (the import is checked with python3 -I)" 1 "$OUT"
 
 # --- nothing missing, and the next steps
-have "sysbench 7z openssl jq gcc curl sha256sum fio mpstat tmux numactl" ".lmbench .openpyxl"; KEEP_INST=1 t -- setup tools
+ALL_TOOLS="sysbench 7z openssl jq gcc curl sha256sum fio mpstat tmux numactl"
+have "$ALL_TOOLS" ".lmbench .openpyxl"; KEEP_INST=1 t -- setup tools --no-cpubench
 [ "$RC" = 0 ] && [[ $OUT == *"[ok] every tool of the stages cpu mem disk is installed"* ]] && [ ! -s "$LOG" ] \
   && [[ $OUT == *"next: vmbench setup cpubench"* ]] && [[ $OUT == *"check: vmbench list"* ]] \
-  && check "nothing missing: [ok], no sudo, no apt-get, and the next step (setup cpubench)" 0 \
-  || check "nothing missing: [ok], no sudo, no apt-get, and the next step (setup cpubench)" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+  && check "nothing missing, --no-cpubench: [ok], no sudo, no apt-get, no curl, and the next step (setup cpubench)" 0 \
+  || check "nothing missing, --no-cpubench: [ok], no sudo, no apt-get, no curl, and the next step (setup cpubench)" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+have "$ALL_TOOLS" ".lmbench .openpyxl"; KEEP_INST=1 t -- setup tools --print
+[ "$RC" = 0 ] && [[ $OUT == *"then: vmbench setup cpubench, into $TMP/no-cpubench"* ]] && [ ! -s "$LOG" ] \
+  && check "nothing missing, --print: names the cpubench download, does nothing" 0 \
+  || check "nothing missing, --print: names the cpubench download, does nothing" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+have "$ALL_TOOLS" ".lmbench .openpyxl"; KEEP_INST=1 t -- setup tools
+[ "$RC" = 0 ] && [ -x "$TMP/no-cpubench/cpubench" ] && ! grep -q '^sudo\|^apt-get' "$LOG" && [[ $OUT != *"next: vmbench setup cpubench"* ]] \
+  && check "nothing missing but cpubench: only cpubench is downloaded, no sudo" 0 \
+  || check "nothing missing but cpubench: only cpubench is downloaded, no sudo" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+have "$ALL_TOOLS" ".lmbench .openpyxl"; CURL_FAIL=1 KEEP_INST=1 t -- setup tools
+[ "$RC" = 1 ] && [[ $OUT == *"try again with: vmbench setup cpubench"* ]] \
+  && check "cpubench download fails (no network): exit 1, says how to try again" 0 \
+  || check "cpubench download fails (no network): exit 1, says how to try again" 1 "rc=$RC" "$OUT"
+t -- setup tools --print --no-cpubench
+[ "$RC" = 0 ] && [[ $OUT != *"then: vmbench setup cpubench"* ]] && check "--print --no-cpubench: no cpubench line" 0 || check "--print --no-cpubench: no cpubench line" 1 "rc=$RC" "$OUT"
 mkdir -p "$TMP/cb"; printf '#!/bin/sh\n' > "$TMP/cb/cpubench"; chmod +x "$TMP/cb/cpubench"
 CB=$TMP/cb SUDO_NOPASS=1 t -- setup tools --only cpu
-[ "$RC" = 0 ] && [[ $OUT != *"setup cpubench"* ]] && check "cpubench already there: no setup cpubench step" 0 || check "cpubench already there: no setup cpubench step" 1 "rc=$RC" "$OUT"
+[ "$RC" = 0 ] && [[ $OUT != *"cpubench"* ]] && ! logged "releases" && check "cpubench already there: not downloaded again, no setup cpubench step" 0 \
+  || check "cpubench already there: not downloaded again, no setup cpubench step" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+have "sysbench 7z openssl jq"; KEEP_INST=1 t -- run --only cpu
+[ "$RC" = 2 ] && [[ $OUT == *"cpubench is missing"* ]] && [[ $OUT == *"hint: vmbench setup tools --only cpu installs"* ]] \
+  && check "run with only cpubench missing: the hint names setup tools too" 0 || check "run with only cpubench missing: the hint names setup tools too" 1 "rc=$RC" "$OUT"
 PSQL_RC=2 SUDO_NOPASS=1 t -- setup tools --only pg
 [ "$RC" = 0 ] && [[ $OUT == *"next: vmbench setup postgres"* ]] && check "pg with no database yet: next step setup postgres" 0 || check "pg with no database yet: next step setup postgres" 1 "rc=$RC" "$OUT"
 SUDO_NOPASS=1 t -- setup tools --only pg

@@ -197,7 +197,7 @@ cmd_run() {
     for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
       printf 'not ready: %s: %s\n' "$s" "$p" >&2
       problems_found=1
-      case $p in *" is not installed"*) tools_missing=1 ;; esac
+      case $p in *" is not installed"*|*"/cpubench is missing"*|*"/web-loopback.sh is missing"*) tools_missing=1 ;; esac
     done
   done
   local sel def
@@ -209,7 +209,7 @@ cmd_run() {
     problems_found=1
   done
   if [ "$problems_found" = 1 ] && [ -n "$tools_missing" ]; then
-    echo "hint: vmbench setup tools$tools_sel installs the missing tools (Debian/Ubuntu)" >&2
+    echo "hint: vmbench setup tools$tools_sel installs what is missing (Debian/Ubuntu)" >&2
   fi
   [ "$problems_found" = 0 ] || die "nothing was run; fix the above or leave those stages out"
   if [ -n "$DETACH" ]; then
