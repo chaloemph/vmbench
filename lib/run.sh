@@ -190,14 +190,15 @@ cmd_run() {
   if [ -n "$SESSION" ] && [ -z "$DETACH" ]; then die "--session names the tmux session of --detach, add --detach"; fi
   if [ -n "$FLAG_HOURS" ] && ! want burnin; then die "--hours is only used by the burnin stage, add --only burnin"; fi
   problems_found=0
-  local tools_missing="" tools_sel=""
+  local tools_missing="" tools_sel="" lmbench_missing=""
   for s in $ALL_STAGES; do
     want "$s" || continue
     check_stage "$s"
     for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
       printf 'not ready: %s: %s\n' "$s" "$p" >&2
       problems_found=1
-      case $p in *" is not installed"*) tools_missing=1 ;; esac
+      case $p in *" is not installed"*|*"/cpubench is missing"*|*"/web-loopback.sh is missing"*) tools_missing=1 ;; esac
+      [ "$p" != "lmbench is not installed" ] || lmbench_missing=1
     done
   done
   local sel def
@@ -209,7 +210,12 @@ cmd_run() {
     problems_found=1
   done
   if [ "$problems_found" = 1 ] && [ -n "$tools_missing" ]; then
-    echo "hint: vmbench setup tools$tools_sel installs the missing tools (Debian/Ubuntu)" >&2
+    echo "hint: vmbench setup tools$tools_sel installs what is missing (Debian/Ubuntu)" >&2
+    # Debian ships lmbench in non-free, which a stock install does not enable: setup tools alone cannot get it
+    if [ -n "$lmbench_missing" ] && [ "$(tools_os_id)" = debian ]; then
+      echo "      on Debian lmbench is in 'non-free': add non-free to the Components line of" \
+           "/etc/apt/sources.list.d/debian.sources first (or leave mem out)" >&2
+    fi
   fi
   [ "$problems_found" = 0 ] || die "nothing was run; fix the above or leave those stages out"
   if [ -n "$DETACH" ]; then
