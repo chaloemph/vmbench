@@ -48,9 +48,11 @@ for p; do
     p7zip-full) c=7z ;;
     sysstat) c=mpstat ;;
     postgresql-contrib) c=pgbench ;;
-    postgresql) c=psql ;;
     coreutils) c=sha256sum ;;
     lmbench) touch "$INST/.lmbench"; continue ;;
+    python3-openpyxl) touch "$INST/.openpyxl"; continue ;;
+    python3) printf '#!/bin/sh\ncase "$*" in *"import openpyxl"*) [ -e "$INST/.openpyxl" ]; exit ;; esac\nexit 0\n' > "$INST/python3"; chmod +x "$INST/python3"; continue ;;
+    postgresql) printf '#!/bin/sh\nexit ${PSQL_RC:-0}\n' > "$INST/psql"; chmod +x "$INST/psql"; continue ;;
     *) c=$p ;;
   esac
   printf '#!/bin/sh\nexit 0\n' > "$INST/$c"; chmod +x "$INST/$c"
@@ -75,35 +77,35 @@ t() {
   local stubs=$FAKE
   if [ "$1" != -- ]; then stubs=$1; shift; fi
   shift
-  rm -rf "$INST"; mkdir -p "$INST"; : > "$LOG"
+  [ "${KEEP_INST:-0}" = 1 ] || { rm -rf "$INST"; mkdir -p "$INST"; }; : > "$LOG"
   OUT=$(PATH="$INST:$stubs:$MIN" timeout 60 "$BASH_BIN" "$VM" "$@" 2>&1); RC=$?
 }
 logged() { grep -qF -- "$1" "$LOG"; }
-DEFAULT_PKGS="sysbench 7zip openssl jq gcc lmbench curl coreutils fio sysstat tmux numactl"
+DEFAULT_PKGS="sysbench 7zip openssl jq gcc lmbench curl coreutils fio python3 python3-openpyxl sysstat tmux numactl"
 
 # --- --print and the stage selection
 t -- setup tools --print
 [ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y $DEFAULT_PKGS"* ]] && [ ! -s "$LOG" ] \
-  && check "--print: the packages of cpu, mem and disk plus sysstat, tmux, numactl; no sudo, no apt-get" 0 \
-  || check "--print: the packages of cpu, mem and disk plus sysstat, tmux, numactl; no sudo, no apt-get" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
-[[ $OUT == *"missing for the stages cpu mem disk: sysbench 7z openssl jq gcc lmbench curl sha256sum fio mpstat tmux numactl"* ]] \
+  && check "--print: the packages of cpu, mem and disk plus python3, openpyxl, sysstat, tmux, numactl; no sudo, no apt-get" 0 \
+  || check "--print: the packages of cpu, mem and disk plus python3, openpyxl, sysstat, tmux, numactl; no sudo, no apt-get" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+[[ $OUT == *"missing for the stages cpu mem disk: sysbench 7z openssl jq gcc lmbench curl sha256sum fio python3 openpyxl mpstat tmux numactl"* ]] \
   && check "--print names the missing commands, each once" 0 || check "--print names the missing commands, each once" 1 "$OUT"
 
 t -- setup tools --only disk --print
-[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y fio jq sysstat tmux"* ]] \
+[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y fio jq python3 python3-openpyxl sysstat tmux"* ]] \
   && check "--only disk: fio and jq, no numactl without mem" 0 || check "--only disk: fio and jq, no numactl without mem" 1 "rc=$RC" "$OUT"
 
 t -- setup tools --only=sustain --print
-[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y stress-ng sysstat tmux"* ]] \
+[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y stress-ng python3 python3-openpyxl sysstat tmux"* ]] \
   && check "--only=LIST form" 0 || check "--only=LIST form" 1 "rc=$RC" "$OUT"
 
 t -- setup tools --with pg --print
-[ "$RC" = 0 ] && [[ $OUT == *" fio postgresql-contrib postgresql sysstat"* ]] \
+[ "$RC" = 0 ] && [[ $OUT == *" fio postgresql-contrib postgresql python3 python3-openpyxl sysstat"* ]] \
   && check "--with pg adds postgresql-contrib (pgbench) and postgresql (psql) to the defaults" 0 \
   || check "--with pg adds postgresql-contrib (pgbench) and postgresql (psql) to the defaults" 1 "rc=$RC" "$OUT"
 
 STAGES=disk t -- setup tools --print
-[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y fio jq sysstat tmux"* ]] \
+[ "$RC" = 0 ] && [[ $OUT == *"sudo apt-get install -y fio jq python3 python3-openpyxl sysstat tmux"* ]] \
   && check "STAGES selects the stages like vmbench run" 0 || check "STAGES selects the stages like vmbench run" 1 "rc=$RC" "$OUT"
 
 # --- usage errors: exit 2, nothing called
@@ -127,29 +129,55 @@ SUDO_NOPASS=1 t -- setup tools
   || check "install: password-free sudo, no dialogs, waits for the dpkg lock, then every tool is there" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 SUDO_NOPASS=1 APT_7ZZ_ONLY=1 t -- setup tools --only cpu
-[ "$RC" = 0 ] && logged "install -y p7zip-full" && [ "$(grep -c '^apt-get .* update' "$LOG")" = 1 ] && [[ $OUT == *"[ok] installed: sysbench 7zip openssl jq sysstat tmux p7zip-full"* ]] \
+[ "$RC" = 0 ] && logged "install -y p7zip-full" && [ "$(grep -c '^apt-get .* update' "$LOG")" = 1 ] && [[ $OUT == *"[ok] installed: sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl p7zip-full"* ]] \
   && check "7zip with only 7zz (Ubuntu 22.04, Debian 12): p7zip-full is added, apt-get update runs once" 0 \
   || check "7zip with only 7zz (Ubuntu 22.04, Debian 12): p7zip-full is added, apt-get update runs once" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 SUDO_NOPASS=1 APT_FAIL_PKG=7zip t -- setup tools --only cpu
-[ "$RC" = 0 ] && logged "install -y sysbench p7zip-full openssl jq sysstat tmux" \
-  && check "no 7zip package (Ubuntu 20.04): a second try with p7zip-full in its place" 0 \
-  || check "no 7zip package (Ubuntu 20.04): a second try with p7zip-full in its place" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+[ "$RC" = 0 ] && [[ $OUT == *"trying one package at a time"* ]] && logged "install -y 7zip" && logged "install -y p7zip-full" \
+  && [[ $OUT == *"[ok] installed: sysbench p7zip-full openssl jq python3 python3-openpyxl sysstat tmux curl"* ]] \
+  && check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 0 \
+  || check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 SUDO_NOPASS=1 APT_FAIL_PKG=fio t -- setup tools --only disk
-[ "$RC" = 1 ] && [[ $OUT == *"add-apt-repository universe"* ]] \
-  && check "apt-get install fails: exit 1 with the universe hint" 0 || check "apt-get install fails: exit 1 with the universe hint" 1 "rc=$RC" "$OUT"
+[ "$RC" = 1 ] && [[ $OUT == *"could not install: fio."* ]] && [[ $OUT == *"add-apt-repository universe"* ]] \
+  && [[ $OUT == *"still missing after the install: fio"* ]] && [ -x "$INST/jq" ] && [ -x "$INST/tmux" ] \
+  && check "one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 0 \
+  || check "one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 SUDO_NOPASS=1 APT_NOOP_PKG=fio t -- setup tools --only disk
 [ "$RC" = 1 ] && [[ $OUT == *"still missing after the install: fio"* ]] \
   && check "a tool still missing after the install: exit 1, named" 0 || check "a tool still missing after the install: exit 1, named" 1 "rc=$RC" "$OUT"
 
-rm -rf "$INST"; mkdir -p "$INST"; : > "$LOG"
-for c in sysbench 7z openssl jq gcc curl sha256sum fio mpstat tmux numactl; do printf '#!/bin/sh\n' > "$INST/$c"; chmod +x "$INST/$c"; done
-touch "$INST/.lmbench"
-OUT=$(PATH="$INST:$FAKE:$MIN" "$BASH_BIN" "$VM" setup tools 2>&1); RC=$?
+# --- the extras that are not in the stage checks
+t -- setup tools --only cpu --print
+[[ $OUT == *"sudo apt-get install -y sysbench 7zip openssl jq python3 python3-openpyxl sysstat tmux curl"* ]] \
+  && check "cpu adds curl (setup cpubench downloads with it)" 0 || check "cpu adds curl (setup cpubench downloads with it)" 1 "$OUT"
+NOTIFY=1 t -- setup tools --only sustain --print
+[[ $OUT == *"sudo apt-get install -y stress-ng python3 python3-openpyxl sysstat tmux curl jq"* ]] \
+  && check "NOTIFY=1 adds curl and jq" 0 || check "NOTIFY=1 adds curl and jq" 1 "$OUT"
+# have INST [MARKERS]: these commands are installed (the stub python3 has no openpyxl unless .openpyxl is there)
+have() { rm -rf "$INST"; mkdir -p "$INST"; for c in $1; do printf '#!/bin/sh\nexit 0\n' > "$INST/$c"; chmod +x "$INST/$c"; done
+         printf '#!/bin/sh\ncase "$*" in *"import openpyxl"*) [ -e "$INST/.openpyxl" ]; exit ;; esac\nexit 0\n' > "$INST/python3"
+         chmod +x "$INST/python3"; for m in ${2:-}; do touch "$INST/$m"; done; }
+have "fio jq mpstat tmux"; KEEP_INST=1 t -- setup tools --only disk --print
+[[ $OUT == *"missing for the stages disk: openpyxl"* ]] && [[ $OUT == *"sudo apt-get install -y python3-openpyxl"* ]] \
+  && check "python3 without openpyxl: only python3-openpyxl (the import is checked with python3 -I)" 0 \
+  || check "python3 without openpyxl: only python3-openpyxl (the import is checked with python3 -I)" 1 "$OUT"
+
+# --- nothing missing, and the next steps
+have "sysbench 7z openssl jq gcc curl sha256sum fio mpstat tmux numactl" ".lmbench .openpyxl"; KEEP_INST=1 t -- setup tools
 [ "$RC" = 0 ] && [[ $OUT == *"[ok] every tool of the stages cpu mem disk is installed"* ]] && [ ! -s "$LOG" ] \
-  && check "nothing missing: [ok], no sudo, no apt-get" 0 || check "nothing missing: [ok], no sudo, no apt-get" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+  && [[ $OUT == *"next: vmbench setup cpubench"* ]] && [[ $OUT == *"check: vmbench list"* ]] \
+  && check "nothing missing: [ok], no sudo, no apt-get, and the next step (setup cpubench)" 0 \
+  || check "nothing missing: [ok], no sudo, no apt-get, and the next step (setup cpubench)" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+mkdir -p "$TMP/cb"; printf '#!/bin/sh\n' > "$TMP/cb/cpubench"; chmod +x "$TMP/cb/cpubench"
+CB=$TMP/cb SUDO_NOPASS=1 t -- setup tools --only cpu
+[ "$RC" = 0 ] && [[ $OUT != *"setup cpubench"* ]] && check "cpubench already there: no setup cpubench step" 0 || check "cpubench already there: no setup cpubench step" 1 "rc=$RC" "$OUT"
+PSQL_RC=2 SUDO_NOPASS=1 t -- setup tools --only pg
+[ "$RC" = 0 ] && [[ $OUT == *"next: vmbench setup postgres"* ]] && check "pg with no database yet: next step setup postgres" 0 || check "pg with no database yet: next step setup postgres" 1 "rc=$RC" "$OUT"
+SUDO_NOPASS=1 t -- setup tools --only pg
+[ "$RC" = 0 ] && [[ $OUT != *"setup postgres"* ]] && check "pg database reachable: no setup postgres step" 0 || check "pg database reachable: no setup postgres step" 1 "rc=$RC" "$OUT"
 
 # --- where it cannot install
 t "$NOAPT" -- setup tools --only disk
@@ -168,7 +196,7 @@ OUT=$(PATH="$INST:$FAKE:$MIN" setsid -w "$BASH_BIN" "$VM" setup tools --only dis
   || check "sudo needs a password and there is no terminal (cron, CI): exit 1 at once, apt-get not called" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 t "$ROOTID:$NOSUDO" -- setup tools --only disk
-[ "$RC" = 0 ] && logged "apt-get -o DPkg::Lock::Timeout=300 install -y fio jq sysstat tmux" && ! grep -q '^sudo' "$LOG" \
+[ "$RC" = 0 ] && logged "apt-get -o DPkg::Lock::Timeout=300 install -y fio jq python3 python3-openpyxl sysstat tmux" && ! grep -q '^sudo' "$LOG" \
   && check "as root: apt-get without sudo" 0 || check "as root: apt-get without sudo" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
 # --- vmbench run points to setup tools when a tool is missing; the help texts name it

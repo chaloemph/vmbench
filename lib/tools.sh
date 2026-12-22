@@ -7,7 +7,7 @@
 #
 # The tools come from the pre-flight checks of the stages: every "<tool> is not installed" that stage_<name>_check
 # adds to PROBLEMS. A stage that needs a new tool therefore needs nothing here, unless the apt package has another
-# name (tool_package). Tools that the stages use when they are there, but do not require, are added by tools_extra.
+# name (tool_package). What the run and the reports use outside the stage checks is added by tools_extra.
 # This is the only part of vmbench that uses sudo, and only when the user runs it.
 
 setup_tools_usage() {
@@ -25,10 +25,12 @@ Options:
   --print       show what is missing and the apt-get command, change nothing (no sudo)
   -h, --help    show this text
 
-It installs what the pre-flight of those stages finds missing, plus sysstat (mpstat: CPU steal), tmux (--detach)
-and, for mem, numactl. Debian and Ubuntu only (apt-get); elsewhere it lists the tools to install by hand.
-Without password-free sudo it asks for the password on the terminal; with no terminal (cron, CI) it stops
-instead of waiting. Exit codes: 0 done or nothing missing, 1 the install failed or cannot run here, 2 usage.
+It installs what the pre-flight of those stages finds missing, plus python3 and python3-openpyxl (the reports and
+review.xlsx), sysstat (mpstat: CPU steal), tmux (--detach), curl for cpu and web (setup cpubench), numactl for mem,
+and curl and jq when NOTIFY=1. A package that cannot be installed does not stop the others: they are tried one by one
+and the ones that failed are named. Debian and Ubuntu only (apt-get); elsewhere it lists the tools to install by hand.
+Without password-free sudo it asks for the password on the terminal; with no terminal (cron, CI) it stops instead
+of waiting. Exit codes: 0 done or nothing missing, 1 the install failed or cannot run here, 2 usage.
 USAGE
 }
 
@@ -40,15 +42,28 @@ tool_package() {
     psql) echo postgresql ;;
     mpstat) echo sysstat ;;
     sha256sum) echo coreutils ;;
+    openpyxl) echo python3-openpyxl ;;
     *) echo "$1" ;;
   esac
 }
 
-# tools_extra STAGE...: tools that are used when installed but not required by the pre-flight
+# has_tool TOOL: installed? A command, except openpyxl: the module that python3 -I imports (xlsx.py)
+has_tool() {
+  case $1 in
+    openpyxl) need python3 && python3 -I -c 'import openpyxl' >/dev/null 2>&1 ;;
+    *) need "$1" ;;
+  esac
+}
+
+# tools_extra STAGE...: tools that vmbench uses outside the pre-flight checks of the stages
 tools_extra() {
-  echo mpstat   # CPU steal during the run
-  echo tmux     # --detach
-  case " $* " in *" mem "*) echo numactl ;; esac   # the cross-NUMA STREAM run
+  echo python3    # the report at the end of a run, meta.json, hardware.json, vmbench report
+  echo openpyxl   # vmbench report xlsx, XLSX=1
+  echo mpstat     # CPU steal during the run
+  echo tmux       # --detach
+  case " $* " in *" cpu "*|*" web "*) echo curl ;; esac   # vmbench setup cpubench downloads with curl
+  case " $* " in *" mem "*) echo numactl ;; esac          # the cross-NUMA STREAM run
+  if [ "${NOTIFY:-0}" = 1 ]; then echo curl; echo jq; fi  # vmbench notify at the end of the run
   return 0
 }
 
@@ -62,12 +77,14 @@ tools_missing() {
         [[ $p =~ ^([A-Za-z0-9._+-]+)\ is\ not\ installed($|\ ) ]] && printf '%s\n' "${BASH_REMATCH[1]}"
       done
     done
-    for p in $(tools_extra "$@"); do need "$p" || printf '%s\n' "$p"; done
+    for p in $(tools_extra "$@"); do has_tool "$p" || printf '%s\n' "$p"; done
   } | awk '!seen[$0]++'
 }
 
 # tools_apt PACKAGE...: apt-get install, as root or through sudo. No dialogs (debconf, needrestart), and it waits up
-# to 5 minutes for the dpkg lock, which unattended-upgrades often holds on a VM that has just started.
+# to 5 minutes for the dpkg lock, which unattended-upgrades often holds on a VM that has just started. Returns 1 with
+# TOOLS_APT_UPDATED unset when it could not even start (no sudo, apt-get update failed), 1 with it set when the
+# install itself failed (apt-get has printed why).
 tools_apt() {
   local sudo=()
   if [ "$(id -u)" != 0 ]; then
@@ -87,15 +104,28 @@ tools_apt() {
     "${apt[@]}" update -qq || { echo "apt-get update failed (no network, or a broken source in /etc/apt)" >&2; return 1; }
     TOOLS_APT_UPDATED=1
   fi
-  "${apt[@]}" install -y "$@" && return 0
-  echo "apt-get install failed. On Ubuntu sysbench, fio, lmbench, 7zip, iperf3 and sockperf are in 'universe':" \
-       "sudo add-apt-repository universe" >&2
-  return 1
+  "${apt[@]}" install -y "$@"
+}
+
+# tools_next STAGE...: the setup steps that are still needed after the tools, for those stages
+tools_next() {
+  local p
+  case " $* " in *" cpu "*|*" web "*) [ -x "$CB/cpubench" ] || echo "next: vmbench setup cpubench" ;; esac
+  case " $* " in
+    *" pg "*)
+      if need psql; then
+        check_stage pg
+        for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
+          case $p in *"setup-postgres-bench.sh"*) echo "next: vmbench setup postgres"; break ;; esac
+        done
+      fi ;;
+  esac
+  echo "check: vmbench list   (every stage and whether this machine is ready for it)"
 }
 
 cmd_setup_tools() {
-  local opt val add="" only="" have_only="" print=0 selected t
-  local tools=() pkgs=() left=()
+  local opt val add="" only="" have_only="" print=0 selected t p
+  local tools=() pkgs=() left=() done_pkgs=() failed=()
   while [ $# -gt 0 ]; do
     opt=$1; val=""
     case $opt in --*=*) val=${opt#*=}; opt=${opt%%=*} ;; esac
@@ -128,6 +158,7 @@ cmd_setup_tools() {
   mapfile -t tools < <(tools_missing "$@")
   if [ "${#tools[@]}" -eq 0 ]; then
     echo "[ok] every tool of the stages $* is installed"
+    [ "$print" = 1 ] || tools_next "$@"
     return 0
   fi
   for t in "${tools[@]}"; do pkgs+=("$(tool_package "$t")"); done
@@ -146,22 +177,32 @@ cmd_setup_tools() {
   fi
 
   echo "installing: ${pkgs[*]}"
-  if ! tools_apt "${pkgs[@]}"; then
-    # Ubuntu 20.04 and Debian 11 have no 7zip package at all: try once more with p7zip-full in its place
-    [[ " ${pkgs[*]} " == *" 7zip "* ]] && [ -n "${TOOLS_APT_UPDATED:-}" ] || return 1
-    echo "retrying with p7zip-full instead of 7zip"
-    for t in "${!pkgs[@]}"; do [ "${pkgs[$t]}" != 7zip ] || pkgs[t]=p7zip-full; done
-    tools_apt "${pkgs[@]}" || return 1
+  if tools_apt "${pkgs[@]}"; then
+    done_pkgs=("${pkgs[@]}")
+  else
+    [ -n "${TOOLS_APT_UPDATED:-}" ] || return 1   # no sudo, or apt-get update failed: one try is enough
+    # one package that this release does not have stops apt-get for all of them: try them one by one
+    echo "the install of all of them failed; trying one package at a time"
+    for p in "${pkgs[@]}"; do
+      if tools_apt "$p"; then done_pkgs+=("$p")
+      elif [ "$p" = 7zip ] && tools_apt p7zip-full; then done_pkgs+=(p7zip-full)   # Ubuntu 20.04, Debian 11: no 7zip
+      else failed+=("$p"); fi
+    done
   fi
   # Ubuntu 22.04 and Debian 12: the 7zip package has only 7zz, the cpu stage calls 7z
-  if ! need 7z && [[ " ${pkgs[*]} " == *" 7zip "* ]]; then
+  if ! need 7z && [[ " ${done_pkgs[*]} " == *" 7zip "* ]]; then
     echo "7zip gave no 7z command here, adding p7zip-full"
-    if tools_apt p7zip-full; then pkgs+=(p7zip-full); fi
+    if tools_apt p7zip-full; then done_pkgs+=(p7zip-full); fi
+  fi
+  if [ "${#failed[@]}" -gt 0 ]; then
+    echo "could not install: ${failed[*]}. On Ubuntu sysbench, fio, lmbench, 7zip, iperf3 and sockperf are in" \
+         "'universe' (sudo add-apt-repository universe); elsewhere leave the stages that need them out" >&2
   fi
   mapfile -t left < <(tools_missing "$@")
   if [ "${#left[@]}" -gt 0 ]; then
     echo "still missing after the install: ${left[*]}" >&2
     return 1
   fi
-  echo "[ok] installed: ${pkgs[*]}"
+  echo "[ok] installed: ${done_pkgs[*]}"
+  tools_next "$@"
 }
