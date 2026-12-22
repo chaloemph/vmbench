@@ -77,8 +77,22 @@ detach_run() {
   exit 0
 }
 
+# run_has_quick ARG...: is --quick among the options (not as the value of --only, --peer and the like)? Looked up
+# before the option loop, because QUICK sets the defaults of rounds and sizes that the loop can then override.
+run_has_quick() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --quick) return 0 ;;
+      --with|--only|--peer|--hours|--rounds|--disk-rounds|--session) shift ;;
+    esac
+    [ $# -eq 0 ] || shift
+  done
+  return 1
+}
+
 cmd_run() {
   LABEL=${LABEL:-$(hostname -s)}
+  if run_has_quick "$@"; then QUICK=1; fi
   QUICK=${QUICK:-0}
   # Repeats per stage. ROUNDS is the default of cpu, mem and web; MEM_ROUNDS and WEB_ROUNDS set one of them;
   # --rounds N sets all three. disk and pg have their own settings because one round of them is long
@@ -147,6 +161,7 @@ cmd_run() {
         BURNIN_HOURS=$val; FLAG_HOURS=1 ;;
       --rounds) positive_int --rounds "$val"; ROUNDS=$val; MEM_ROUNDS=$val; WEB_ROUNDS=$val; FLAG_ROUNDS=1 ;;
       --disk-rounds) positive_int --disk-rounds "$val"; DISK_ROUNDS=$val; FLAG_DISK_ROUNDS=1 ;;
+      --quick) ;;   # QUICK=1, set by run_has_quick above
       --detach) DETACH=1 ;;
       --session)
         [[ $val =~ ^[A-Za-z0-9_-]+$ ]] || die "--session needs a name of letters, digits, - and _, got '$val'"
@@ -175,19 +190,27 @@ cmd_run() {
   if [ -n "$SESSION" ] && [ -z "$DETACH" ]; then die "--session names the tmux session of --detach, add --detach"; fi
   if [ -n "$FLAG_HOURS" ] && ! want burnin; then die "--hours is only used by the burnin stage, add --only burnin"; fi
   problems_found=0
+  local tools_missing="" tools_sel=""
   for s in $ALL_STAGES; do
     want "$s" || continue
     check_stage "$s"
     for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
       printf 'not ready: %s: %s\n' "$s" "$p" >&2
       problems_found=1
+      case $p in *" is not installed"*) tools_missing=1 ;; esac
     done
   done
+  local sel def
+  read -ra sel <<<"$SELECTED"; read -ra def <<<"$DEFAULT_STAGES"
+  if [ "${sel[*]}" != "${def[*]}" ]; then tools_sel=" --only $(IFS=,; printf '%s' "${sel[*]}")"; fi
   check_reports
   for p in "${PROBLEMS[@]+"${PROBLEMS[@]}"}"; do
     printf 'not ready: report: %s\n' "$p" >&2
     problems_found=1
   done
+  if [ "$problems_found" = 1 ] && [ -n "$tools_missing" ]; then
+    echo "hint: vmbench setup tools$tools_sel installs the missing tools (Debian/Ubuntu)" >&2
+  fi
   [ "$problems_found" = 0 ] || die "nothing was run; fix the above or leave those stages out"
   if [ -n "$DETACH" ]; then
     # nothing has run yet: when the arguments came from STAGES, pass the selection on explicitly

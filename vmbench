@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vmbench - one-command VM performance benchmark. Entry point; the work is in lib/ and stages/.
 #
-#   vmbench run [flags]                     run the stages (flags: --with --only --peer --hours --rounds --disk-rounds --detach --list --metrics --help)
+#   vmbench run [flags]                     run the stages (flags: --with --only --peer --hours --rounds --disk-rounds --quick --detach --list --metrics --help)
 #   vmbench run --detach [--session NAME]   the same, but inside a new tmux session; returns at once (needs tmux)
 #   vmbench status [DIR]                    is a run in progress, which stage, how long (default: the newest result folder)
 #   vmbench list                            show the stages and whether this machine is ready for them (= run --list)
@@ -12,6 +12,8 @@
 #   vmbench report layout                   print a starting layout.tsv for --layout (every metric ID)
 #                                           (all four: --lang th or VMBENCH_LANG=th for Thai text, English by default)
 #   vmbench setup cpubench|postgres         download cpubench / create the PostgreSQL cluster for the pg stage
+#   vmbench setup tools [--with|--only LIST] [--print]
+#                                           install the tools of those stages with apt-get (asks for sudo once)
 #   vmbench notify [--text T | --summary DIR] [FILE..]   send a message and files to Telegram (curl, jq;
 #                                           TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID or ~/.config/vmbench/notify.env)
 #   vmbench notify --check                  check the bot and the chat before a long run (sends nothing)
@@ -52,6 +54,8 @@ export VMBENCH_HOME
 . "$VMBENCH_HOME/lib/run.sh"
 # shellcheck source=lib/notify.sh
 . "$VMBENCH_HOME/lib/notify.sh"
+# shellcheck source=lib/tools.sh
+. "$VMBENCH_HOME/lib/tools.sh"
 
 main_usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "$VMBENCH_HOME/vmbench"; }
 
@@ -73,8 +77,9 @@ cmd_setup() {
   case ${1:-} in
     cpubench) shift; exec bash "$VMBENCH_HOME/setup/cpubench.sh" "$@" ;;
     postgres) shift; exec bash "$VMBENCH_HOME/setup/postgres.sh" "$@" ;;
-    "") die "setup needs a target: cpubench or postgres" ;;
-    *) die "unknown setup target '$1' (use cpubench or postgres)" ;;
+    tools) shift; load_stages; cmd_setup_tools "$@" ;;
+    "") die "setup needs a target: cpubench, postgres or tools" ;;
+    *) die "unknown setup target '$1' (use cpubench, postgres or tools)" ;;
   esac
 }
 
