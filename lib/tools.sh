@@ -229,14 +229,7 @@ cmd_setup_tools() {
     echo "7zip gave no 7z command here, adding p7zip-full"
     if tools_apt p7zip-full; then done_pkgs+=(p7zip-full); fi
   fi
-  if [ "${#failed[@]}" -gt 0 ]; then
-    if [ "$(tools_os_id)" = ubuntu ]; then
-      echo "could not install: ${failed[*]}. On Ubuntu sysbench, fio, lmbench, 7zip, iperf3 and sockperf are in" \
-           "'universe': sudo add-apt-repository universe, then run this again" >&2
-    else
-      echo "could not install: ${failed[*]} (apt-get has no such package on this release)" >&2
-    fi
-  fi
+  [ "${#failed[@]}" -eq 0 ] || tools_failed_msg "${failed[@]}"
   mapfile -t left < <(tools_missing "$@")
   [ "${#left[@]}" -gt 0 ] || echo "[ok] installed: ${done_pkgs[*]}"
   # cpubench does not wait for the other stages: a missing lmbench (Debian) must not leave cpu unready as well
@@ -256,6 +249,42 @@ cmd_setup_tools() {
 # tools_os_id: ID from /etc/os-release (ubuntu, debian, ...); TOOLS_OS_RELEASE names another file (tests)
 # shellcheck source=/dev/null
 tools_os_id() { ( . "${TOOLS_OS_RELEASE:-/etc/os-release}" 2>/dev/null; echo "${ID:-}" ); }
+
+# tools_component OS PACKAGE: the apt component PACKAGE is in when a stock install may not have it enabled (checked
+# with apt-cache policy on Ubuntu 20.04, 22.04, 24.04 and Debian 12); nothing when it is in main
+tools_component() {
+  case $1:$2 in
+    ubuntu:lmbench) echo multiverse ;;
+    ubuntu:sysbench|ubuntu:fio|ubuntu:7zip|ubuntu:p7zip-full|ubuntu:python3-openpyxl|ubuntu:iperf3|ubuntu:sockperf|\
+    ubuntu:stress-ng|ubuntu:stressapptest) echo universe ;;
+    debian:lmbench) echo non-free ;;
+  esac
+}
+
+# tools_failed_msg PACKAGE...: the packages apt-get could not install, and the component to enable for each
+tools_failed_msg() {
+  local os p c in=() comps=() other=() cmd=""
+  os=$(tools_os_id)
+  for p; do
+    c=$(tools_component "$os" "$p")
+    if [ -z "$c" ]; then other+=("$p"); continue; fi
+    in+=("$p in '$c'")
+    [[ " ${comps[*]-} " == *" $c "* ]] || comps+=("$c")
+  done
+  echo "could not install: $*" >&2
+  if [ "${#comps[@]}" -gt 0 ]; then
+    local list; list=$(printf '%s, ' "${in[@]}"); list=${list%, }
+    if [ "$os" = ubuntu ]; then
+      for c in "${comps[@]}"; do cmd+="${cmd:+ && }sudo add-apt-repository -y $c"; done
+      echo "  on Ubuntu $list, which may not be enabled: $cmd, then run this again" >&2
+    else
+      echo "  on Debian $list, which is not enabled by default: add ${comps[*]} to the Components line of" \
+           "/etc/apt/sources.list.d/debian.sources (older releases: after main in /etc/apt/sources.list)," \
+           "then run this again" >&2
+    fi
+  fi
+  [ "${#other[@]}" -eq 0 ] || echo "  ${other[*]}: apt-get has no such package on this release" >&2
+}
 
 # tools_ready_hint STAGE...: after an install that left tools missing, which stages still cannot run, and how to run
 # the others

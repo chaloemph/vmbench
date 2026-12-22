@@ -174,19 +174,28 @@ SUDO_NOPASS=1 APT_FAIL_PKG=7zip t -- setup tools --only cpu
   && check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 0 \
   || check "no 7zip package (Ubuntu 20.04): one by one, p7zip-full in its place" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
 
-printf 'ID=ubuntu\n' > "$TMP/os-ubuntu"; printf 'ID=debian\n' > "$TMP/os-debian"
+printf 'ID=ubuntu\n' > "$TMP/os-ubuntu"; printf 'ID=debian\n' > "$TMP/os-debian"; printf 'ID=fedora\n' > "$TMP/os-other"
 TOOLS_OS_RELEASE=$TMP/os-ubuntu SUDO_NOPASS=1 APT_FAIL_PKG=fio t -- setup tools --only disk
-[ "$RC" = 1 ] && [[ $OUT == *"could not install: fio."* ]] && [[ $OUT == *"add-apt-repository universe"* ]] \
-  && [[ $OUT == *"still missing after the install: fio"* ]] && [ -x "$INST/jq" ] && [ -x "$INST/tmux" ] \
+[ "$RC" = 1 ] && [[ $OUT == *"could not install: fio"* ]] && [[ $OUT == *"on Ubuntu fio in 'universe', which may not be enabled: sudo add-apt-repository -y universe, then"* ]] \
+  && [[ $OUT != *"multiverse"* ]] && [[ $OUT == *"still missing after the install: fio"* ]] && [ -x "$INST/jq" ] && [ -x "$INST/tmux" ] \
   && [[ $OUT == *"without them disk cannot run here"* ]] && [[ $OUT != *"the other stages can"* ]] \
   && check "Ubuntu, one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 0 \
   || check "Ubuntu, one package that cannot be installed: the others are installed, it is named, exit 1 with the universe hint" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+TOOLS_OS_RELEASE=$TMP/os-ubuntu SUDO_NOPASS=1 APT_FAIL_PKG="lmbench sysbench gcc" t -- setup tools
+[ "$RC" = 1 ] && [[ $OUT == *"on Ubuntu sysbench in 'universe', lmbench in 'multiverse', which may not be enabled: sudo add-apt-repository -y universe && sudo add-apt-repository -y multiverse, then"* ]] \
+  && [[ $OUT == *"  gcc: apt-get has no such package on this release"* ]] \
+  && check "Ubuntu: lmbench is in multiverse, sysbench in universe, a package with no known component is named apart" 0 \
+  || check "Ubuntu: lmbench is in multiverse, sysbench in universe, a package with no known component is named apart" 1 "rc=$RC" "$OUT"
 TOOLS_OS_RELEASE=$TMP/os-debian SUDO_NOPASS=1 APT_FAIL_PKG=lmbench t -- setup tools
-[ "$RC" = 1 ] && [[ $OUT == *"could not install: lmbench (apt-get has no such package on this release)"* ]] && [[ $OUT != *"universe"* ]] \
+[ "$RC" = 1 ] && [[ $OUT == *"could not install: lmbench"* ]] && [[ $OUT == *"on Debian lmbench in 'non-free', which is not enabled by default: add non-free to the Components line of /etc/apt/sources.list.d/debian.sources"* ]] \
+  && [[ $OUT != *"universe"* ]] && [[ $OUT != *"no such package"* ]] \
   && [ -x "$TMP/no-cpubench/cpubench" ] && [[ $OUT == *"without them mem cannot run here; the other stages can: vmbench run --only cpu,disk"* ]] \
   && [[ $OUT != *"[ok] installed"* ]] \
-  && check "Debian without lmbench: no universe hint, cpubench is still downloaded, the stages that can run are named" 0 \
-  || check "Debian without lmbench: no universe hint, cpubench is still downloaded, the stages that can run are named" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+  && check "Debian without lmbench: the non-free hint, cpubench is still downloaded, the stages that can run are named" 0 \
+  || check "Debian without lmbench: the non-free hint, cpubench is still downloaded, the stages that can run are named" 1 "rc=$RC" "$OUT" "$(cat "$LOG")"
+TOOLS_OS_RELEASE=$TMP/os-other SUDO_NOPASS=1 APT_FAIL_PKG=fio t -- setup tools --only disk
+[ "$RC" = 1 ] && [[ $OUT == *"  fio: apt-get has no such package on this release"* ]] && [[ $OUT != *"universe"* ]] && [[ $OUT != *"non-free"* ]] \
+  && check "another apt distribution: no component hint" 0 || check "another apt distribution: no component hint" 1 "rc=$RC" "$OUT"
 SUDO_NOPASS=1 APT_FAIL_PKG=curl t -- setup tools --only cpu
 [ "$RC" = 1 ] && [[ $OUT == *"cpubench was not downloaded: it needs curl and sha256sum"* ]] && ! logged "curl -f" \
   && check "curl cannot be installed: cpubench is not tried, exit 1" 0 || check "curl cannot be installed: cpubench is not tried, exit 1" 1 "rc=$RC" "$OUT"
@@ -274,6 +283,12 @@ t -- run
 [[ $OUT == *"hint: vmbench setup tools installs"* ]] && check "run of the default stages: the hint has no --only" 0 || check "run of the default stages: the hint has no --only" 1 "$OUT"
 t -- run --only info,disk --quick
 [[ $OUT == *"hint: vmbench setup tools --only info,disk installs"* ]] && check "--quick is accepted by run" 0 || check "--quick is accepted by run" 1 "$OUT"
+TOOLS_OS_RELEASE=$TMP/os-debian t -- run --only mem
+[ "$RC" = 2 ] && [[ $OUT == *"lmbench is not installed"* ]] && [[ $OUT == *"on Debian lmbench is in 'non-free'"* ]] \
+  && check "run on Debian without lmbench: the hint says non-free first" 0 || check "run on Debian without lmbench: the hint says non-free first" 1 "rc=$RC" "$OUT"
+TOOLS_OS_RELEASE=$TMP/os-ubuntu t -- run --only mem
+[ "$RC" = 2 ] && [[ $OUT == *"lmbench is not installed"* ]] && [[ $OUT != *"non-free"* ]] \
+  && check "run on Ubuntu without lmbench: no non-free line" 0 || check "run on Ubuntu without lmbench: no non-free line" 1 "rc=$RC" "$OUT"
 t -- help
 [[ $OUT == *"vmbench setup tools"* ]] && check "vmbench help lists setup tools" 0 || check "vmbench help lists setup tools" 1 "$OUT"
 t -- setup bogus
