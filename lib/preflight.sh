@@ -7,6 +7,7 @@
 #   check_tools T...    add "T is not installed" for each missing tool
 #   check_cpubench      add a problem when $CB/cpubench is missing
 #   check_target        RAW_DEV safety, or 15 GB free in DATA_DIR
+#   check_db_room       room in DB_DIR for the DB-style tests of the disk stage (33 GB)
 #   check_stage NAME    fill PROBLEMS by running stage_<NAME>_check
 #   check_reports       fill PROBLEMS for what runs after the stages: XLSX / XLSX_LAYOUT (review.xlsx), NOTIFY
 #                       (Telegram: curl, jq and the settings; under --detach the notify.env file; no network here)
@@ -18,15 +19,28 @@
 PROBLEMS=()
 check_tools() { local t; for t; do need "$t" || PROBLEMS+=("$t is not installed"); done; }
 check_cpubench() { [ -x "$CB/cpubench" ] || PROBLEMS+=("$CB/cpubench is missing, run setup-cpubench.sh"); }
+parent_of() { local d=$1; while [ ! -e "$d" ]; do d=$(dirname "$d"); done; echo "$d"; }   # DIR, or its nearest parent that exists
+free_mb() { df -BM --output=avail "$(parent_of "$1")" 2>/dev/null | tail -1 | tr -dc 0-9; }   # DIR -> MB free on its file system
 check_target() { # RAW_DEV, or free space for the test file
-  local p d=$DATA_DIR free
+  local p free
   if [ -n "$RAW_DEV" ]; then
     p=$(raw_problem); [ -z "$p" ] || PROBLEMS+=("$p")
     return
   fi
-  while [ ! -e "$d" ]; do d=$(dirname "$d"); done
-  free=$(df -BG --output=avail "$d" | tail -1 | tr -dc 0-9)
-  [ "${free:-0}" -ge 15 ] || PROBLEMS+=("only ${free:-0} GB free for $DATA_DIR, at least 15 GB is needed")
+  free=$(free_mb "$DATA_DIR"); free=$(((${free:-0} + 1023) / 1024))
+  [ "$free" -ge 15 ] || PROBLEMS+=("only $free GB free for $DATA_DIR, at least 15 GB is needed")
+}
+# check_db_room: the DB-style tests keep all their files until the last test ends: 4 sets of 8 GB, and 1 GB to spare. The
+# fio.dat of the tests before them is gone by then. What a stopped run left behind is written over, so it counts as free.
+check_db_room() {
+  [ "$QUICK" != 1 ] || return 0   # under 1 GB
+  local need=33 free left dev old=("$DB_DIR"/{randwrite8k,randrw70,seqwrite1m,randread8k}.*)
+  dev=$(stat -Lc %d "$(parent_of "$DB_DIR")" 2>/dev/null)
+  [ -n "$RAW_DEV" ] || [ "$(stat -Lc %d "$(parent_of "$DATA_DIR")" 2>/dev/null)" != "$dev" ] || old+=("$DATA_DIR/fio.dat")
+  free=$(free_mb "$DB_DIR")
+  left=$(du -cBM -- "${old[@]}" 2>/dev/null | tail -1 | cut -f1 | tr -dc 0-9)
+  free=$(((${free:-0} + ${left:-0}) / 1024))
+  [ "$free" -ge "$need" ] || PROBLEMS+=("only $free GB free for $DB_DIR, the DB-style tests need $need GB: free some space, or set DB_DIR to a folder on a larger disk")
 }
 check_stage() { # fills PROBLEMS with what stops this stage from running
   PROBLEMS=()

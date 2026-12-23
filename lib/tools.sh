@@ -182,7 +182,7 @@ cmd_setup_tools() {
 
   # the settings the stage checks read, with the defaults of `vmbench run`
   QUICK=${QUICK:-0} CB=${CB:-$HOME/cpubench-current} DATA_DIR=${DATA_DIR:-$HOME/bench-data}
-  RAW_DEV=${RAW_DEV:-} PEER=${PEER:-} PGPORT=${PGPORT:-5433} PGDATABASE=${PGDATABASE:-bench}
+  DB_DIR=${DB_DIR:-$DATA_DIR} RAW_DEV=${RAW_DEV:-} PEER=${PEER:-} PGPORT=${PGPORT:-5433} PGDATABASE=${PGDATABASE:-bench}
   export PGPORT PGDATABASE
 
   mapfile -t tools < <(tools_missing "$@")

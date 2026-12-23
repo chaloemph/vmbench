@@ -14,7 +14,7 @@ stage_disk_time() { echo "$(( 71 + 20 * (${DISK_ROUNDS:-1} - 1) )) min"; }   # 7
 stage_disk_note() { echo "default"; }
 
 stage_disk_check() {
-  check_tools fio jq; check_target
+  check_tools fio jq; check_target; check_db_room
 }
 
 fio_run() { # name outfile args...
