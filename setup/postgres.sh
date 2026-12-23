@@ -131,7 +131,7 @@ psql -X -At -p "$PGPORT" -d "$DB" \
   -c "show max_wal_size" -c "show checkpoint_timeout" \
   -c "show synchronous_commit" -c "show fsync" -c "show huge_pages" -c "show data_checksums" \
   -c "show wal_compression" -c "show jit" \
-  -c "select 'checkpoint allowed: '||(pg_has_role(current_user, 'pg_checkpoint', 'member') or rolsuper)::text from pg_roles where rolname = current_user"
+  -c "select 'checkpoint allowed: '||(rolsuper or exists(select 1 from pg_roles c where c.rolname = 'pg_checkpoint' and pg_has_role(current_user, c.oid, 'member')))::text from pg_roles where rolname = current_user"   # by oid: before PostgreSQL 15 the role does not exist, and its name would be an error
 echo "WAL location: $(sudo readlink -f "$(psql -X -At -p "$PGPORT" -d "$DB" -c 'show data_directory')/pg_wal" 2>/dev/null || echo unknown)"   # the data dir is postgres-only (0700)
 echo
 echo "Use it with:  export PGPORT=$PGPORT PGDATABASE=$DB"

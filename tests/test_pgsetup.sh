@@ -90,6 +90,10 @@ exit 0
 STUB
 cat > "$TMP/stubs/psql" <<'STUB'
 #!/usr/bin/env bash
+[ -z "${PGSTUB_PG14:-}" ] || case "$*" in
+  *"count(*) from pg_roles where rolname='pg_checkpoint'"*) echo 0; exit 0 ;;
+  *"pg_has_role(current_user, 'pg_checkpoint'"*|*"grant pg_checkpoint"*) echo 'ERROR:  role "pg_checkpoint" does not exist' >&2; exit 1 ;;
+esac
 case "$*" in
   *"vmbench.profile', true), 'bench')"*) echo "${PGSTUB_HAVE:-bench}" ;;
   *count*) echo 1 ;;
@@ -123,6 +127,10 @@ out=$(setup PG_PROFILE=production PG_RAM_MB=16384 PG_CPUS=8 PGSTUB_EXISTS=1 PGST
   && check "an existing cluster with another profile is kept, with a warning to drop it" 0 || check "an existing cluster with another profile is kept, with a warning to drop it" 1 "$out"
 out=$(setup PG_PROFILE=production PG_RAM_MB=16384 PG_CPUS=8 PGSTUB_EXISTS=1 PGSTUB_HAVE=production)
 [[ $out != *"[warn] the existing cluster"* ]] && check "an existing cluster with the same profile: no warning" 0 || check "an existing cluster with the same profile: no warning" 1 "$out"
+
+out=$(setup PGVER=14 PGSTUB_PG14=1 PG_RAM_MB=16384 PG_CPUS=8); rc=$?
+[ "$rc" = 0 ] && [[ $out == *"[warn] PostgreSQL 14 has no pg_checkpoint role"* ]] && [[ $out == *"Use it with:"* ]] \
+  && check "PostgreSQL 14, without the pg_checkpoint role: a warning, and the setup ends well" 0 || check "PostgreSQL 14, without the pg_checkpoint role: a warning, and the setup ends well" 1 "rc=$rc" "$out"
 
 echo
 echo "$pass passed, $fail failed"
