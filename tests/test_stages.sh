@@ -174,5 +174,47 @@ s = u.spec_from_file_location("report", sys.argv[1]); r = u.module_from_spec(s);
 i = r.Run._read_info(sys.argv[2]); print(i.get("fio_where"), i.get("fio_fs"), i.get("fio_dir"), i.get("raw_dev"), sep="|")' "$ROOT/report.py" "$TMP/fw-info.txt")
 [ "$got" = "other|/dev/mapper/datavg-bench|$d|none" ] && check "report.py reads the fio_where line of info.txt" 0 || check "report.py reads the fio_where line of info.txt" 1 "got: $got"
 
+# --- disk stage: the check before the run counts what the DB-style tests write in DB_DIR (32 GB), not only the fio file
+mkdir -p "$TMP/room" "$TMP/dr/data" "$TMP/dr/db"
+cat > "$TMP/room/df" <<'STUB'
+#!/usr/bin/env bash
+# df -BM --output=avail DIR: FREE_MB, or DB_FREE GB for a folder named db, or FREE GB; a missing folder is an error
+[ -e "${!#}" ] || exit 1
+case ${!#} in */db) gb=${DB_FREE:-$FREE} ;; *) gb=$FREE ;; esac
+printf 'Avail\n %sM\n' "${FREE_MB:-$((gb * 1024))}"
+STUB
+cat > "$TMP/room/du" <<'STUB'
+#!/usr/bin/env bash
+# du -cBM -- FILE...: every file that exists counts as LEFT_MB (default 8 GB)
+n=0; for f; do [ ! -f "$f" ] || n=$((n + ${LEFT_MB:-8192})); done; printf '%sM\ttotal\n' "$n"
+STUB
+printf '#!/bin/sh\n' | tee "$TMP/room/fio" > "$TMP/room/jq"; chmod +x "$TMP"/room/*
+room() { # VAR=value... : the problems of the disk stage, one per line
+  env PATH="$TMP/room:$PATH" QUICK=0 RAW_DEV= DATA_DIR="$TMP/dr/data" DB_DIR="$TMP/dr/data" "$@" bash -c '
+    set -uo pipefail; q=$QUICK; VMBENCH_HOME=$1; . "$1/lib/common.sh"; . "$1/lib/preflight.sh"; . "$1/stages/disk.sh"; QUICK=$q
+    raw_problem() { :; }; check_stage disk; printf "%s\n" "${PROBLEMS[@]+"${PROBLEMS[@]}"}"' _ "$ROOT" 2>&1
+}
+room_check() { # name wanted-part ("" = no problem) got
+  if [ -z "$2" ] && [ -z "$3" ]; then check "disk room: $1" 0
+  elif [ -n "$2" ] && [[ $3 == *"$2"* ]]; then check "disk room: $1" 0
+  else check "disk room: $1" 1 "want: ${2:-no problem}" "got:  $3"; fi
+}
+room_check "33 GB free is enough" "" "$(room FREE=33)"
+room_check "30 GB free is refused with the size that is needed" "only 30 GB free for $TMP/dr/data, the DB-style tests need 33 GB" "$(room FREE=30)"
+room_check "--quick needs 15 GB" "" "$(room FREE=15 QUICK=1)"
+room_check "--quick is still refused under 15 GB" "at least 15 GB" "$(room FREE=14 QUICK=1)"
+room_check "DB_DIR on a larger disk" "" "$(room FREE=20 DB_FREE=40 DB_DIR="$TMP/dr/db")"
+room_check "DB_DIR on a smaller disk" "only 20 GB free for $TMP/dr/db" "$(room FREE=90 DB_FREE=20 DB_DIR="$TMP/dr/db")"
+room_check "RAW_DEV does not cover DB_DIR" "the DB-style tests need 33 GB" "$(room FREE=20 RAW_DEV=/dev/null)"
+room_check "a DB_DIR that does not exist yet uses its parent" "" "$(room FREE=33 DB_DIR="$TMP/dr/new/db2")"
+: > "$TMP/dr/data/randwrite8k.0.0"
+room_check "files of a stopped run count as free" "" "$(room FREE=25)"
+rm -f "$TMP/dr/data/randwrite8k.0.0"; : > "$TMP/dr/data/fio.dat"
+room_check "so does its fio.dat, gone before the DB-style tests" "" "$(room FREE=25)"
+room_check "and for a DB_DIR that does not exist yet on the same disk" "" "$(room FREE=25 DB_DIR="$TMP/dr/new/db2")"
+room_check "a small leftover does not round 31 GB up" "only 31 GB free" "$(room FREE_MB=31850 LEFT_MB=1)"
+room_check "a DB_DIR linked to another disk does not count that fio.dat" "only 31 GB free" "$(ln -sfn /dev/shm "$TMP/dr/link"; room FREE=31 DB_DIR="$TMP/dr/link")"
+room_check "fio.dat is not counted with RAW_DEV, which never removes it" "only 25 GB free" "$(room FREE=25 RAW_DEV=/dev/null)"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]
